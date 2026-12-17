@@ -1,0 +1,12 @@
+# Lint and test settings only: Cortex runs the analyzer from analyzers/Whatoblock/.
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+src = ["analyzers/Whatoblock"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+pythonpath = ["analyzers/Whatoblock"]
+testpaths = ["tests"]

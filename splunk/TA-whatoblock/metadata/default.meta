@@ -1,0 +1,9 @@
+[]
+access = read : [ * ], write : [ admin, sc_admin ]
+
+# The command and its help work from any app. The stored API key stays in this app.
+[commands]
+export = system
+
+[searchbnf]
+export = system

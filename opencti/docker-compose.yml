@@ -1,0 +1,16 @@
+services:
+  connector-whatoblock:
+    build: .
+    environment:
+      - OPENCTI_URL=http://opencti:8080
+      - OPENCTI_TOKEN=ChangeMe
+      - CONNECTOR_ID=ChangeMe
+      - CONNECTOR_TYPE=INTERNAL_ENRICHMENT
+      - CONNECTOR_NAME=whatoblock IP Intelligence
+      - CONNECTOR_SCOPE=IPv4-Addr,IPv6-Addr
+      - CONNECTOR_AUTO=false
+      - CONNECTOR_LOG_LEVEL=error
+      - CONNECTOR_MAX_TLP=TLP:AMBER
+      - WHATOBLOCK_API_KEY=ChangeMe
+      #- WHATOBLOCK_SUSPICIOUS_INDICATORS=false
+    restart: always

@@ -1,0 +1,221 @@
+import copy
+import importlib.util
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+import responses
+
+ROOT = Path(__file__).parent.parent
+FIXTURES = Path(__file__).parent / "fixtures"
+# The API answers were recorded on 17 December 2026 around 10:35 UTC, the indexer answers from
+# Wazuh 5.0.0 the same day.
+NOW = datetime(2026, 12, 17, 11, 0, tzinfo=timezone.utc).timestamp()
+INDEXER = "https://localhost:9200"
+API = "https://api.whatoblock.com/v1/ip"
+
+
+def load(name):
+    return json.loads((FIXTURES / name).read_text())
+
+
+@pytest.fixture
+def module(monkeypatch, clock):
+    spec = importlib.util.spec_from_file_location(
+        "whatoblock_wazuh5", ROOT / "whatoblock-wazuh5.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module.time, "time", clock.time)
+    monkeypatch.setattr(module.time, "sleep", clock.sleep)
+    return module
+
+
+@pytest.fixture
+def clock():
+    """Fixed time, and sleeps recorded instead of slept."""
+
+    class Clock:
+        now = NOW
+        slept = []
+
+        def time(self):
+            return self.now
+
+        def sleep(self, seconds):
+            self.slept.append(seconds)
+
+    return Clock()
+
+
+@pytest.fixture
+def http():
+    with responses.RequestsMock() as mock:
+        yield mock
+
+
+@pytest.fixture
+def batch():
+    body = load("api/batch.json")
+    # The recorded batch also held a private and an invalid entry, which are never sent.
+    body["results"] = [entry for entry in body["results"] if entry["ip"] != "10.0.0.5"]
+    body["errors"] = []
+    return body
+
+
+def answer_from(batch):
+    """A callback for responses that answers a batch with the recorded entries of the addresses."""
+    entries = {entry["ip"]: entry for entry in batch["results"]}
+
+    def callback(request):
+        sent = json.loads(request.body)["ips"]
+        body = dict(batch, results=[entries[ip] for ip in sent], counted=len(sent))
+        return 200, {}, json.dumps(body)
+
+    return callback
+
+
+def findings(*addresses):
+    """A findings search answer, in the shape Wazuh 5.0.0 gave, with one page of addresses."""
+    body = load("indexer/findings-agg.json")
+    buckets = [{"key": {"address": address}, "doc_count": 1} for address in addresses]
+    body["aggregations"]["addresses"]["buckets"] = buckets
+    if addresses:
+        body["aggregations"]["addresses"]["after_key"] = {"address": addresses[-1]}
+    else:
+        del body["aggregations"]["addresses"]["after_key"]
+    return body
+
+
+def hits(name, documents=None):
+    """A search answer of the content indices, recorded or with other documents."""
+    body = load(f"indexer/{name}")
+    if documents is not None:
+        template = body["hits"]["hits"][0] if body["hits"]["hits"] else {"_source": {}}
+        body["hits"]["hits"] = []
+        for document in documents:
+            hit = copy.deepcopy(template)
+            hit["_source"]["document"] = document
+            body["hits"]["hits"].append(hit)
+    return body
+
+
+class ContentManager:
+    """The Wazuh indexer as whatoblock-wazuh5 uses it: the content indices, the Content Manager
+    and the detectors, kept in memory. Search answers have the shape Wazuh 5.0.0 recorded."""
+
+    def __init__(self):
+        self.calls = []
+        self.integration = None
+        self.custom_rules = []
+        self.decoder = None
+        self.rules = {}
+        self.policy = hits("policy-draft.json")["hits"]["hits"][0]["_source"]["document"]
+        self.policy["root_decoder"] = None
+        self.detectors = []
+        # Changes waiting in the draft and test spaces, one of them someone else's.
+        self.waiting = {"draft": [("decoders", "someone-elses-decoder", "add")], "test": []}
+        self.addresses = ()
+        self.ids = (f"id-{n}" for n in range(1, 1000))
+
+    def request(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        kind = path.split("/")[-1]
+        if path == "/wazuh-findings-v5-*/_search":
+            composite = body["aggs"]["addresses"]["composite"]
+            return findings() if "after" in composite else findings(*self.addresses)
+        if path.endswith("/_search") and path.startswith("/wazuh-threatintel-"):
+            return self.search(path.split("-")[2].split("/")[0], body["query"]["bool"]["filter"])
+        if path == "/_plugins/_security_analytics/detectors/_search":
+            answer = hits("detectors-search.json")
+            answer["hits"]["hits"] = [answer["hits"]["hits"][0], *self.detectors]
+            return answer
+        if path == "/_plugins/_security_analytics/detectors":
+            self.detectors.append({"_id": "detector-1", "_source": dict(body)})
+            return {"_id": "detector-1", "_version": 1, "detector": body}
+        if path.startswith("/_plugins/_security_analytics/detectors/"):
+            self.detectors[0]["_source"] = dict(body)
+            return {"_id": kind, "_version": 2, "detector": body}
+        if path.startswith("/_plugins/_content_manager/promote"):
+            return self.promote(method, path, body)
+        if path == "/_plugins/_content_manager/policy/draft":
+            self.policy.update(body["resource"])
+            self.waiting["draft"].append(("policy", self.policy["id"], "update"))
+            return {"message": "4acfc4c2-7f97-3c9a-b15d-23a2114b3e8d", "status": 200}
+        return self.write(method, path, body)
+
+    def search(self, kind, filters):
+        space = filters[0]["term"]["space.name"]
+        if kind == "integrations":
+            if space == "custom":
+                document = self.integration and dict(self.integration, rules=self.custom_rules)
+            else:
+                document = self.integration
+            return hits("integration-draft.json", [document] if document else [])
+        if kind == "decoders":
+            return hits("decoder-draft.json", [self.decoder] if self.decoder else [])
+        if kind == "policies":
+            return hits("policy-draft.json", [self.policy])
+        if "terms" in filters[1]:
+            found = [self.rules[id] for id in filters[1]["terms"]["document.id"]]
+        else:
+            title = filters[1]["term"]["document.metadata.title"]
+            found = [rule for rule in self.rules.values() if rule["metadata"]["title"] == title]
+        return hits("rules-draft.json", found[:1] if "term" in filters[1] else found)
+
+    def write(self, method, path, body):
+        kind = path.split("/")[3]
+        if method == "POST":
+            id = next(self.ids)
+            document = dict(body["resource"], id=id)
+            if kind == "integrations":
+                self.integration = dict(document, rules=[], decoders=[], kvdbs=[])
+            elif kind == "decoders":
+                self.decoder = document
+            else:
+                self.rules[id] = document
+                self.integration["rules"].append(id)
+                self.waiting["draft"].append(("integrations", self.integration["id"], "update"))
+            self.waiting["draft"].append((kind, id, "add"))
+            return {"message": id, "status": 201}
+        id = path.split("/")[4]
+        if method == "PUT":
+            if kind == "decoders":
+                self.decoder = dict(body["resource"], id=id)
+            else:
+                self.rules[id] = dict(body["resource"], id=id)
+            self.waiting["draft"].append((kind, id, "update"))
+        else:
+            del self.rules[id]
+            self.integration["rules"].remove(id)
+            self.waiting["draft"].append(("rules", id, "remove"))
+            self.waiting["draft"].append(("integrations", self.integration["id"], "update"))
+        return {"message": id, "status": 200}
+
+    def promote(self, method, path, body):
+        if method == "GET":
+            changes = {kind: [] for kind in ("kvdbs", "rules", "decoders", "filters")}
+            changes.update(integrations=[], policy=[])
+            for kind, id, operation in dict.fromkeys(self.waiting[path.split("=")[1]]):
+                changes[kind].append({"id": id, "operation": operation})
+            return {"changes": changes}
+        promoted = [
+            (kind, change["id"], change["operation"])
+            for kind, entries in body["changes"].items()
+            for change in entries
+        ]
+        space = body["space"]
+        self.waiting[space] = [change for change in self.waiting[space] if change not in promoted]
+        if space == "draft":
+            self.waiting["test"] += promoted
+        else:
+            self.custom_rules = list(self.integration["rules"])
+        return {"message": "Promotion completed successfully.", "status": 200}
+
+
+@pytest.fixture
+def indexer(module, monkeypatch):
+    content_manager = ContentManager()
+    monkeypatch.setattr(module, "Indexer", lambda *args: content_manager)
+    return content_manager

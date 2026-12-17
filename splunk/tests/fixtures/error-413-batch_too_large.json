@@ -1,0 +1,11 @@
+{
+ "status": 413,
+ "headers": {
+  "content-type": "application/json"
+ },
+ "body": {
+  "error": "batch_too_large",
+  "code": "batch_too_large",
+  "message": "Send at most 1000 addresses per request."
+ }
+}

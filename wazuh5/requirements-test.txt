@@ -1,0 +1,5 @@
+pytest>=8
+PyYAML>=5.4
+requests>=2.28
+responses>=0.25
+ruff>=0.6

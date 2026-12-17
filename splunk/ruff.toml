@@ -1,0 +1,9 @@
+target-version = "py313"
+line-length = 100
+extend-exclude = ["build", "dist", "TA-whatoblock/bin/lib"]
+
+[lint]
+select = ["E", "W", "F", "I", "B", "UP"]
+
+[lint.isort]
+known-first-party = ["whatoblock_api", "whatoblock_command"]

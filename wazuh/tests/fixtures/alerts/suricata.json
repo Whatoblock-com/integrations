@@ -1,0 +1,47 @@
+{
+ "timestamp": "2026-12-17T10:13:40.091+0000",
+ "rule": {
+  "level": 3,
+  "description": "Suricata: Alert - ET SCAN Suspicious inbound to mySQL port 3306",
+  "id": "86601",
+  "firedtimes": 1,
+  "mail": false,
+  "groups": [
+   "ids",
+   "suricata"
+  ]
+ },
+ "agent": {
+  "id": "002",
+  "name": "gw01",
+  "ip": "192.168.1.1"
+ },
+ "manager": {
+  "name": "wazuh.manager"
+ },
+ "id": "1797502420.9733",
+ "decoder": {
+  "name": "json"
+ },
+ "data": {
+  "timestamp": "2026-12-17T10:13:39.880421+0000",
+  "flow_id": "1287434561230123",
+  "in_iface": "eth0",
+  "event_type": "alert",
+  "src_ip": "23.191.200.64",
+  "src_port": "40112",
+  "dest_ip": "203.0.113.10",
+  "dest_port": "3306",
+  "proto": "TCP",
+  "alert": {
+   "action": "allowed",
+   "gid": "1",
+   "signature_id": "2010937",
+   "rev": "3",
+   "signature": "ET SCAN Suspicious inbound to mySQL port 3306",
+   "category": "Potentially Bad Traffic",
+   "severity": "2"
+  }
+ },
+ "location": "/var/log/suricata/eve.json"
+}

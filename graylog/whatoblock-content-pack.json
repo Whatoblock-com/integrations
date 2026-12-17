@@ -1,0 +1,305 @@
+{
+  "v": "1",
+  "id": "0b0b8a2e-4f6c-4c33-9d0e-7a1f3c5e9b21",
+  "rev": 1,
+  "name": "whatoblock IP Intelligence",
+  "summary": "Adds the whatoblock verdict of the source address to each message.",
+  "description": "A lookup table that asks the whatoblock IP Intelligence API about one address at a time and keeps each answer for an hour, and a pipeline that sets the whatoblock_ fields on messages of the Default Stream from their source_ip field.",
+  "vendor": "whatoblock",
+  "url": "https://github.com/Whatoblock-com/integrations",
+  "server_version": "7.2.3",
+  "parameters": [
+    {
+      "name": "API_KEY",
+      "title": "whatoblock API key",
+      "description": "An API key from your whatoblock profile. Graylog stores it in plain text in the adapter settings.",
+      "type": "string"
+    }
+  ],
+  "entities": [
+    {
+      "id": "34fdaf53-8c8e-4869-bc90-ef70b215d065",
+      "type": {
+        "name": "lookup_adapter",
+        "version": "1"
+      },
+      "v": "1",
+      "data": {
+        "_scope": {
+          "@type": "string",
+          "@value": "DEFAULT"
+        },
+        "name": {
+          "@type": "string",
+          "@value": "whatoblock"
+        },
+        "title": {
+          "@type": "string",
+          "@value": "whatoblock IP Intelligence"
+        },
+        "description": {
+          "@type": "string",
+          "@value": "Looks up one address in the whatoblock IP Intelligence API."
+        },
+        "configuration": {
+          "type": {
+            "@type": "string",
+            "@value": "httpjsonpath"
+          },
+          "url": {
+            "@type": "string",
+            "@value": "https://api.whatoblock.com/v1/ip/${key}"
+          },
+          "single_value_jsonpath": {
+            "@type": "string",
+            "@value": "$.verdict"
+          },
+          "multi_value_jsonpath": {
+            "@type": "string",
+            "@value": "$['verdict','score','reasons','valid_until','evidence_url']"
+          },
+          "user_agent": {
+            "@type": "string",
+            "@value": "whatoblock-graylog/1.0"
+          },
+          "headers": {
+            "X-API-Key": {
+              "@type": "parameter",
+              "@value": "API_KEY"
+            }
+          }
+        }
+      },
+      "constraints": [
+        {
+          "type": "server-version",
+          "version": ">=7.2.0"
+        }
+      ]
+    },
+    {
+      "id": "1d6c063d-b868-4b56-baf3-e2bd352ef6e2",
+      "type": {
+        "name": "lookup_cache",
+        "version": "1"
+      },
+      "v": "1",
+      "data": {
+        "_scope": {
+          "@type": "string",
+          "@value": "DEFAULT"
+        },
+        "name": {
+          "@type": "string",
+          "@value": "whatoblock"
+        },
+        "title": {
+          "@type": "string",
+          "@value": "whatoblock answers"
+        },
+        "description": {
+          "@type": "string",
+          "@value": "Keeps each answer for an hour."
+        },
+        "configuration": {
+          "type": {
+            "@type": "string",
+            "@value": "guava_cache"
+          },
+          "max_size": {
+            "@type": "integer",
+            "@value": 10000
+          },
+          "expire_after_access": {
+            "@type": "long",
+            "@value": 0
+          },
+          "expire_after_write": {
+            "@type": "long",
+            "@value": 3600
+          },
+          "expire_after_write_unit": {
+            "@type": "string",
+            "@value": "SECONDS"
+          },
+          "ignore_null": {
+            "@type": "boolean",
+            "@value": false
+          }
+        }
+      },
+      "constraints": [
+        {
+          "type": "server-version",
+          "version": ">=7.2.0"
+        }
+      ]
+    },
+    {
+      "id": "9c82de13-1bb8-4f0b-a37d-4bac8948e2a3",
+      "type": {
+        "name": "lookup_table",
+        "version": "1"
+      },
+      "v": "1",
+      "data": {
+        "_scope": {
+          "@type": "string",
+          "@value": "DEFAULT"
+        },
+        "name": {
+          "@type": "string",
+          "@value": "whatoblock"
+        },
+        "title": {
+          "@type": "string",
+          "@value": "whatoblock"
+        },
+        "description": {
+          "@type": "string",
+          "@value": "whatoblock verdict per address"
+        },
+        "cache_name": {
+          "@type": "string",
+          "@value": "1d6c063d-b868-4b56-baf3-e2bd352ef6e2"
+        },
+        "data_adapter_name": {
+          "@type": "string",
+          "@value": "34fdaf53-8c8e-4869-bc90-ef70b215d065"
+        },
+        "default_single_value": {
+          "@type": "string",
+          "@value": ""
+        },
+        "default_single_value_type": {
+          "@type": "string",
+          "@value": "NULL"
+        },
+        "default_multi_value": {
+          "@type": "string",
+          "@value": ""
+        },
+        "default_multi_value_type": {
+          "@type": "string",
+          "@value": "NULL"
+        }
+      },
+      "constraints": [
+        {
+          "type": "server-version",
+          "version": ">=7.2.0"
+        }
+      ]
+    },
+    {
+      "id": "53134ba6-73de-45ad-81a0-fcea7440684e",
+      "type": {
+        "name": "pipeline_rule",
+        "version": "1"
+      },
+      "v": "1",
+      "data": {
+        "title": {
+          "@type": "string",
+          "@value": "whatoblock lookup"
+        },
+        "description": {
+          "@type": "string",
+          "@value": "Looks up source_ip and sets the whatoblock_ fields. A failed lookup sets whatoblock_verdict to not_checked."
+        },
+        "source": {
+          "@type": "string",
+          "@value": "rule \"whatoblock lookup\"\nwhen\n  has_field(\"source_ip\") && is_ip(to_ip($message.source_ip, \"invalid\"))\nthen\n  let answer = lookup(\"whatoblock\", to_string($message.source_ip));\n  set_field(field: \"whatoblock_verdict\", value: answer[\"verdict\"], default: \"not_checked\");\n  set_field(\"whatoblock_score\", answer[\"score\"]);\n  set_field(\"whatoblock_reasons\", answer[\"reasons\"]);\n  set_field(\"whatoblock_valid_until\", answer[\"valid_until\"]);\n  set_field(\"whatoblock_evidence_url\", answer[\"evidence_url\"]);\nend\n"
+        }
+      },
+      "constraints": [
+        {
+          "type": "server-version",
+          "version": ">=7.2.0"
+        }
+      ]
+    },
+    {
+      "id": "ea45f114-4d48-457c-a710-013a3710bdf8",
+      "type": {
+        "name": "pipeline_rule",
+        "version": "1"
+      },
+      "v": "1",
+      "data": {
+        "title": {
+          "@type": "string",
+          "@value": "whatoblock suspicious expired"
+        },
+        "description": {
+          "@type": "string",
+          "@value": "Marks a suspicious verdict whose valid_until has passed, which only a cached answer can have."
+        },
+        "source": {
+          "@type": "string",
+          "@value": "rule \"whatoblock suspicious expired\"\nwhen\n  to_string($message.whatoblock_verdict) == \"suspicious\" &&\n  parse_date(to_string($message.whatoblock_valid_until), \"yyyy-MM-dd'T'HH:mm:ssZZ\") < now()\nthen\n  set_field(\"whatoblock_expired\", true);\nend\n"
+        }
+      },
+      "constraints": [
+        {
+          "type": "server-version",
+          "version": ">=7.2.0"
+        }
+      ]
+    },
+    {
+      "id": "5187cf96-c8f4-4c88-8106-2322c66703ec",
+      "type": {
+        "name": "pipeline",
+        "version": "1"
+      },
+      "v": "1",
+      "data": {
+        "title": {
+          "@type": "string",
+          "@value": "whatoblock"
+        },
+        "description": {
+          "@type": "string",
+          "@value": "Adds the whatoblock verdict of source_ip to each message."
+        },
+        "source": {
+          "@type": "string",
+          "@value": "pipeline \"whatoblock\"\nstage 0 match either\n  rule \"whatoblock lookup\";\nstage 1 match either\n  rule \"whatoblock suspicious expired\";\nend\n"
+        },
+        "connected_streams": [
+          {
+            "@type": "string",
+            "@value": "000000000000000000000001"
+          }
+        ]
+      },
+      "constraints": [
+        {
+          "type": "server-version",
+          "version": ">=7.2.0"
+        }
+      ]
+    },
+    {
+      "id": "000000000000000000000001",
+      "type": {
+        "name": "stream_title",
+        "version": "1"
+      },
+      "v": "1",
+      "data": {
+        "title": {
+          "@type": "string",
+          "@value": "Default Stream"
+        }
+      },
+      "constraints": [
+        {
+          "type": "server-version",
+          "version": ">=7.2.0"
+        }
+      ]
+    }
+  ]
+}

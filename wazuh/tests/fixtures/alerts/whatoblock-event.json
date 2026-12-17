@@ -1,0 +1,40 @@
+{
+ "timestamp": "2026-12-17T10:12:02.300+0000",
+ "rule": {
+  "level": 12,
+  "description": "whatoblock: 222.140.182.96 is malicious (c2_server,malicious_behaviour,scanning), seen in rule 5760",
+  "id": "100901",
+  "firedtimes": 1,
+  "mail": true,
+  "groups": [
+   "whatoblock",
+   "whatoblock_malicious"
+  ]
+ },
+ "agent": {
+  "id": "000",
+  "name": "wazuh.manager"
+ },
+ "manager": {
+  "name": "wazuh.manager"
+ },
+ "id": "1797502322.4801",
+ "decoder": {
+  "name": "json"
+ },
+ "data": {
+  "integration": "whatoblock",
+  "whatoblock": {
+   "lookup": "ok",
+   "ip": "222.140.182.96",
+   "verdict": "malicious",
+   "score": "88",
+   "reasons": [
+    "c2_server",
+    "malicious_behaviour",
+    "scanning"
+   ]
+  }
+ },
+ "location": "whatoblock"
+}

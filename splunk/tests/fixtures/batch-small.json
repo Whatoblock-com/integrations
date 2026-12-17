@@ -1,0 +1,300 @@
+{
+ "status": 200,
+ "headers": {
+  "content-type": "application/json"
+ },
+ "body": {
+  "results": [
+   {
+    "ip": "103.174.28.80",
+    "seen": true,
+    "verdict": "suspicious",
+    "score": 15,
+    "reasons": [
+     "malicious_earlier",
+     "scanning"
+    ],
+    "earlier_reasons": [
+     "malicious_behaviour"
+    ],
+    "spoofable": false,
+    "shared_exit": false,
+    "window": {
+     "hours": 744,
+     "from": "2026-11-16T10:00:00Z",
+     "to": "2026-12-17T10:00:00Z",
+     "basis": "cti"
+    },
+    "first_seen": "2026-11-28T00:00:00Z",
+    "last_seen": "2026-12-07T05:00:00Z",
+    "valid_until": "2026-12-14T06:00:00Z",
+    "observations": {
+     "scanner": {
+      "tcp": 20,
+      "udp": 0
+     },
+     "heartbeat": 0,
+     "c2_client": 0,
+     "c2_server": 0,
+     "active_hours": 4
+    },
+    "known_scanner": false,
+    "ai_crawler": false,
+    "web_crawler": false,
+    "country": "IN",
+    "asn": {
+     "number": 137085,
+     "name": "ANONET COMMUNICATIONS PVT LTD"
+    },
+    "hostname": null,
+    "usage": {
+     "type": "isp",
+     "confidence": "high"
+    },
+    "known_networks": [],
+    "vpn": null,
+    "known_bots": [],
+    "c2": null,
+    "ports": [
+     {
+      "port": 445,
+      "transport": "tcp",
+      "events": 20,
+      "last_seen": "2026-12-07T05:00:00Z"
+     }
+    ],
+    "cves": [],
+    "tags": [
+     {
+      "name": "family_wannacry",
+      "intent": "malicious",
+      "category": "malware",
+      "events": 10,
+      "last_seen": "2026-12-07T05:00:00Z"
+     },
+     {
+      "name": "smb_ms17_010_probe",
+      "intent": "malicious",
+      "category": "exploit",
+      "events": 10,
+      "last_seen": "2026-12-07T05:00:00Z"
+     }
+    ],
+    "sent": {
+     "paths": [],
+     "user_agents": [],
+     "usernames": [],
+     "commands": []
+    },
+    "fingerprints": {
+     "ja4": [],
+     "hassh": []
+    },
+    "protocols": [
+     {
+      "name": "smb",
+      "events": 20,
+      "last_seen": "2026-12-07T05:00:00Z"
+     }
+    ],
+    "scanner_projects": [],
+    "oast_callback": [],
+    "targets": {
+     "countries": [
+      {
+       "country": "CL",
+       "events": 4
+      }
+     ],
+     "industries": [
+      {
+       "industry": "government",
+       "events": 4
+      },
+      {
+       "industry": "healthcare",
+       "events": 4
+      }
+     ]
+    },
+    "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=103.174.28.80",
+    "as_of": {
+     "lookup_snapshot": "2026-12-17T10:00:00Z",
+     "feed_generation": {
+      "snapshot_at": "2026-12-17T10:00:00Z",
+      "sequence": 2112
+     }
+    },
+    "counted": true,
+    "in_your_feeds": [],
+    "feeds_unavailable": []
+   },
+   {
+    "ip": "193.0.14.129",
+    "seen": false,
+    "verdict": "not_seen",
+    "score": 0,
+    "reasons": [],
+    "earlier_reasons": [],
+    "spoofable": false,
+    "shared_exit": false,
+    "window": {
+     "hours": 744,
+     "from": "2026-11-16T10:00:00Z",
+     "to": "2026-12-17T10:00:00Z",
+     "basis": "cti"
+    },
+    "first_seen": null,
+    "last_seen": null,
+    "valid_until": null,
+    "observations": {
+     "scanner": {
+      "tcp": 0,
+      "udp": 0
+     },
+     "heartbeat": 0,
+     "c2_client": 0,
+     "c2_server": 0,
+     "active_hours": 0
+    },
+    "known_scanner": false,
+    "ai_crawler": false,
+    "web_crawler": false,
+    "country": "NL",
+    "asn": {
+     "number": 25152,
+     "name": "Reseaux IP Europeens Network Coordination Centre (RIPE NCC)"
+    },
+    "hostname": "k.root-servers.net",
+    "usage": {
+     "type": "hosting",
+     "confidence": "high"
+    },
+    "known_networks": [],
+    "vpn": null,
+    "known_bots": [],
+    "c2": null,
+    "ports": [],
+    "cves": [],
+    "tags": [],
+    "sent": {
+     "paths": [],
+     "user_agents": [],
+     "usernames": [],
+     "commands": []
+    },
+    "fingerprints": {
+     "ja4": [],
+     "hassh": []
+    },
+    "protocols": [],
+    "scanner_projects": [],
+    "oast_callback": [],
+    "targets": {
+     "countries": [],
+     "industries": []
+    },
+    "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=193.0.14.129",
+    "as_of": {
+     "lookup_snapshot": "2026-12-17T10:00:00Z",
+     "feed_generation": {
+      "snapshot_at": "2026-12-17T10:00:00Z",
+      "sequence": 2112
+     }
+    },
+    "counted": true,
+    "in_your_feeds": [],
+    "feeds_unavailable": []
+   },
+   {
+    "ip": "10.1.2.3",
+    "seen": false,
+    "verdict": "not_seen",
+    "score": 0,
+    "reasons": [
+     "not_globally_routable"
+    ],
+    "earlier_reasons": [],
+    "spoofable": false,
+    "shared_exit": false,
+    "window": {
+     "hours": 744,
+     "from": "2026-11-16T10:00:00Z",
+     "to": "2026-12-17T10:00:00Z",
+     "basis": "cti"
+    },
+    "first_seen": null,
+    "last_seen": null,
+    "valid_until": null,
+    "observations": {
+     "scanner": {
+      "tcp": 0,
+      "udp": 0
+     },
+     "heartbeat": 0,
+     "c2_client": 0,
+     "c2_server": 0,
+     "active_hours": 0
+    },
+    "known_scanner": false,
+    "ai_crawler": false,
+    "web_crawler": false,
+    "country": null,
+    "asn": null,
+    "hostname": null,
+    "usage": null,
+    "known_networks": [],
+    "vpn": null,
+    "known_bots": [],
+    "c2": null,
+    "ports": [],
+    "cves": [],
+    "tags": [],
+    "sent": {
+     "paths": [],
+     "user_agents": [],
+     "usernames": [],
+     "commands": []
+    },
+    "fingerprints": {
+     "ja4": [],
+     "hassh": []
+    },
+    "protocols": [],
+    "scanner_projects": [],
+    "oast_callback": [],
+    "targets": {
+     "countries": [],
+     "industries": []
+    },
+    "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=10.1.2.3",
+    "as_of": {
+     "lookup_snapshot": "2026-12-17T10:00:00Z",
+     "feed_generation": {
+      "snapshot_at": "2026-12-17T10:00:00Z",
+      "sequence": 2112
+     }
+    },
+    "counted": false,
+    "in_your_feeds": [],
+    "feeds_unavailable": []
+   }
+  ],
+  "errors": [
+   {
+    "index": 3,
+    "input": "not-an-ip",
+    "error": "invalid_ip"
+   }
+  ],
+  "duplicates": [
+   {
+    "index": 4,
+    "input": "103.174.28.80",
+    "ip": "103.174.28.80"
+   }
+  ],
+  "counted": 2,
+  "remaining": 2993
+ }
+}

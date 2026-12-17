@@ -1,0 +1,520 @@
+{
+ "status": 200,
+ "headers": {
+  "content-type": "application/json"
+ },
+ "body": {
+  "ip": "66.249.72.33",
+  "seen": true,
+  "verdict": "known_service",
+  "score": 0,
+  "reasons": [
+   "scanning_broad",
+   "web_crawler"
+  ],
+  "earlier_reasons": [],
+  "spoofable": false,
+  "shared_exit": false,
+  "window": {
+   "hours": 744,
+   "from": "2026-11-16T10:00:00Z",
+   "to": "2026-12-17T10:00:00Z",
+   "basis": "cti"
+  },
+  "first_seen": "2026-11-16T20:00:00Z",
+  "last_seen": "2026-12-17T04:00:00Z",
+  "valid_until": null,
+  "observations": {
+   "scanner": {
+    "tcp": 158,
+    "udp": 0
+   },
+   "heartbeat": 0,
+   "c2_client": 0,
+   "c2_server": 0,
+   "active_hours": 74
+  },
+  "known_scanner": false,
+  "ai_crawler": false,
+  "web_crawler": true,
+  "country": "US",
+  "asn": {
+   "number": 15169,
+   "name": "Google LLC"
+  },
+  "hostname": "crawl-66-249-72-33.googlebot.com",
+  "usage": {
+   "type": "hosting",
+   "confidence": "high"
+  },
+  "known_networks": [],
+  "vpn": null,
+  "known_bots": [
+   {
+    "id": "google-common",
+    "name": "Google common crawlers",
+    "kind": "web_crawler"
+   }
+  ],
+  "c2": null,
+  "ports": [
+   {
+    "port": 4848,
+    "transport": "tcp",
+    "events": 15,
+    "last_seen": "2026-11-17T15:00:00Z"
+   },
+   {
+    "port": 5601,
+    "transport": "tcp",
+    "events": 11,
+    "last_seen": "2026-12-17T04:00:00Z"
+   },
+   {
+    "port": 16030,
+    "transport": "tcp",
+    "events": 11,
+    "last_seen": "2026-12-14T22:00:00Z"
+   },
+   {
+    "port": 31337,
+    "transport": "tcp",
+    "events": 6,
+    "last_seen": "2026-12-06T07:00:00Z"
+   },
+   {
+    "port": 5985,
+    "transport": "tcp",
+    "events": 5,
+    "last_seen": "2026-11-30T13:00:00Z"
+   },
+   {
+    "port": 8899,
+    "transport": "tcp",
+    "events": 5,
+    "last_seen": "2026-11-30T15:00:00Z"
+   },
+   {
+    "port": 2082,
+    "transport": "tcp",
+    "events": 4,
+    "last_seen": "2026-12-17T03:00:00Z"
+   },
+   {
+    "port": 3100,
+    "transport": "tcp",
+    "events": 4,
+    "last_seen": "2026-11-30T15:00:00Z"
+   },
+   {
+    "port": 80,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-29T17:00:00Z"
+   },
+   {
+    "port": 1443,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-26T15:00:00Z"
+   },
+   {
+    "port": 2087,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-30T14:00:00Z"
+   },
+   {
+    "port": 3000,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-17T13:00:00Z"
+   },
+   {
+    "port": 3002,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-30T14:00:00Z"
+   },
+   {
+    "port": 3128,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-30T16:00:00Z"
+   },
+   {
+    "port": 3333,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-30T14:00:00Z"
+   },
+   {
+    "port": 5000,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-16T20:00:00Z"
+   },
+   {
+    "port": 6464,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-12-15T02:00:00Z"
+   },
+   {
+    "port": 7548,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-26T18:00:00Z"
+   },
+   {
+    "port": 8007,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-30T15:00:00Z"
+   },
+   {
+    "port": 8080,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-30T14:00:00Z"
+   },
+   {
+    "port": 8086,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-29T14:00:00Z"
+   },
+   {
+    "port": 8889,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-29T15:00:00Z"
+   },
+   {
+    "port": 11434,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-30T14:00:00Z"
+   },
+   {
+    "port": 12345,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-30T16:00:00Z"
+   },
+   {
+    "port": 15001,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-12-01T17:00:00Z"
+   },
+   {
+    "port": 32400,
+    "transport": "tcp",
+    "events": 3,
+    "last_seen": "2026-11-25T17:00:00Z"
+   },
+   {
+    "port": 2086,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-11-29T15:00:00Z"
+   },
+   {
+    "port": 3030,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-12-01T16:00:00Z"
+   },
+   {
+    "port": 4243,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-11-30T15:00:00Z"
+   },
+   {
+    "port": 5003,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-11-29T17:00:00Z"
+   },
+   {
+    "port": 5431,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-11-29T17:00:00Z"
+   },
+   {
+    "port": 7547,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-12-01T17:00:00Z"
+   },
+   {
+    "port": 8002,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-11-29T17:00:00Z"
+   },
+   {
+    "port": 8015,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-11-25T19:00:00Z"
+   },
+   {
+    "port": 8020,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-11-25T18:00:00Z"
+   },
+   {
+    "port": 8093,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-11-19T00:00:00Z"
+   },
+   {
+    "port": 8888,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-11-29T19:00:00Z"
+   },
+   {
+    "port": 9091,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-12-01T16:00:00Z"
+   },
+   {
+    "port": 9200,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-11-25T17:00:00Z"
+   },
+   {
+    "port": 9222,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-11-18T20:00:00Z"
+   },
+   {
+    "port": 21001,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-11-24T15:00:00Z"
+   },
+   {
+    "port": 50070,
+    "transport": "tcp",
+    "events": 2,
+    "last_seen": "2026-11-22T02:00:00Z"
+   },
+   {
+    "port": 83,
+    "transport": "tcp",
+    "events": 1,
+    "last_seen": "2026-11-22T20:00:00Z"
+   },
+   {
+    "port": 591,
+    "transport": "tcp",
+    "events": 1,
+    "last_seen": "2026-11-16T20:00:00Z"
+   },
+   {
+    "port": 4443,
+    "transport": "tcp",
+    "events": 1,
+    "last_seen": "2026-12-14T21:00:00Z"
+   },
+   {
+    "port": 7474,
+    "transport": "tcp",
+    "events": 1,
+    "last_seen": "2026-11-18T06:00:00Z"
+   },
+   {
+    "port": 8000,
+    "transport": "tcp",
+    "events": 1,
+    "last_seen": "2026-11-23T17:00:00Z"
+   },
+   {
+    "port": 8040,
+    "transport": "tcp",
+    "events": 1,
+    "last_seen": "2026-11-18T22:00:00Z"
+   },
+   {
+    "port": 8084,
+    "transport": "tcp",
+    "events": 1,
+    "last_seen": "2026-11-23T19:00:00Z"
+   },
+   {
+    "port": 8112,
+    "transport": "tcp",
+    "events": 1,
+    "last_seen": "2026-11-16T21:00:00Z"
+   },
+   {
+    "port": 8529,
+    "transport": "tcp",
+    "events": 1,
+    "last_seen": "2026-11-29T14:00:00Z"
+   },
+   {
+    "port": 8666,
+    "transport": "tcp",
+    "events": 1,
+    "last_seen": "2026-12-14T21:00:00Z"
+   },
+   {
+    "port": 9595,
+    "transport": "tcp",
+    "events": 1,
+    "last_seen": "2026-11-17T18:00:00Z"
+   }
+  ],
+  "cves": [],
+  "tags": [],
+  "sent": {
+   "paths": [
+    {
+     "value": "/robots.txt",
+     "events": 117,
+     "last_seen": "2026-12-17T04:00:00Z"
+    },
+    {
+     "value": "/",
+     "events": 7,
+     "last_seen": "2026-11-21T00:00:00Z"
+    },
+    {
+     "value": "/app/home",
+     "events": 2,
+     "last_seen": "2026-12-11T13:00:00Z"
+    },
+    {
+     "value": "/resource/js/cj.js",
+     "events": 2,
+     "last_seen": "2026-11-17T15:00:00Z"
+    },
+    {
+     "value": "/static/js/bootstrap.bundle.min.js",
+     "events": 2,
+     "last_seen": "2026-11-18T16:00:00Z"
+    },
+    {
+     "value": "/theme/META-INF/prototype/prototype.js",
+     "events": 2,
+     "last_seen": "2026-11-17T15:00:00Z"
+    },
+    {
+     "value": "/theme/com/sun/webui/jsf/suntheme/css/colorAndMedia.css",
+     "events": 2,
+     "last_seen": "2026-11-17T15:00:00Z"
+    },
+    {
+     "value": "/home/jovyan",
+     "events": 1,
+     "last_seen": "2026-11-29T19:00:00Z"
+    },
+    {
+     "value": "/login/?goto_uri=%2FcPanel_magic_revision_1605058241%2Funprotected%2Fcjt%2Ffixes.css",
+     "events": 1,
+     "last_seen": "2026-12-11T20:00:00Z"
+    },
+    {
+     "value": "/static/lab/main.js",
+     "events": 1,
+     "last_seen": "2026-11-22T04:00:00Z"
+    }
+   ],
+   "user_agents": [
+    {
+     "value": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+     "events": 119,
+     "last_seen": "2026-12-17T04:00:00Z"
+    },
+    {
+     "value": "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.8103.78 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+     "events": 18,
+     "last_seen": "2026-11-29T19:00:00Z"
+    },
+    {
+     "value": "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.8010.52 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+     "events": 12,
+     "last_seen": "2026-11-16T21:00:00Z"
+    },
+    {
+     "value": "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.8103.78 Mobile Safari/537.36 (compatible; GoogleOther)",
+     "events": 3,
+     "last_seen": "2026-11-18T16:00:00Z"
+    },
+    {
+     "value": "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.8127.107 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+     "events": 2,
+     "last_seen": "2026-12-11T20:00:00Z"
+    }
+   ],
+   "usernames": [],
+   "commands": []
+  },
+  "fingerprints": {
+   "ja4": [],
+   "hassh": []
+  },
+  "protocols": [
+   {
+    "name": "http",
+    "events": 158,
+    "last_seen": "2026-12-17T04:00:00Z"
+   }
+  ],
+  "scanner_projects": [],
+  "oast_callback": [],
+  "targets": {
+   "countries": [
+    {
+     "country": "NL",
+     "events": 7
+    },
+    {
+     "country": "US",
+     "events": 4
+    },
+    {
+     "country": "BG",
+     "events": 3
+    }
+   ],
+   "industries": [
+    {
+     "industry": "hosting_datacenter",
+     "events": 9
+    },
+    {
+     "industry": "healthcare",
+     "events": 3
+    },
+    {
+     "industry": "iot",
+     "events": 1
+    }
+   ]
+  },
+  "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=66.249.72.33",
+  "as_of": {
+   "lookup_snapshot": "2026-12-17T10:00:00Z",
+   "feed_generation": {
+    "snapshot_at": "2026-12-17T10:00:00Z",
+    "sequence": 2112
+   }
+  },
+  "counted": true,
+  "in_your_feeds": [],
+  "feeds_unavailable": []
+ }
+}

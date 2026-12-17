@@ -1,0 +1,1 @@
+{"took":4,"timed_out":false,"_shards":{"total":8,"successful":8,"skipped":0,"failed":0},"hits":{"total":{"value":10,"relation":"eq"},"max_score":null,"hits":[]},"aggregations":{"addresses":{"after_key":{"address":"203.0.113.9"},"buckets":[{"key":{"address":"203.0.113.9"},"doc_count":1}]}}}

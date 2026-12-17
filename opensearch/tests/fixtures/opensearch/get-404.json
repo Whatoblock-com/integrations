@@ -1,0 +1,17 @@
+{
+ "error": {
+  "root_cause": [
+   {
+    "type": "status_exception",
+    "reason": "Threat intel source config [SBX_g6IBnm0QBdR61LRY] not found."
+   }
+  ],
+  "type": "security_analytics_exception",
+  "reason": "Threat intel source config [SBX_g6IBnm0QBdR61LRY] not found.",
+  "caused_by": {
+   "type": "status_exception",
+   "reason": "Threat intel source config [SBX_g6IBnm0QBdR61LRY] not found."
+  }
+ },
+ "status": 404
+}

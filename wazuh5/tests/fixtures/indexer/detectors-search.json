@@ -1,0 +1,155 @@
+{
+ "took": 3,
+ "timed_out": false,
+ "_shards": {
+  "total": 1,
+  "successful": 1,
+  "skipped": 0,
+  "failed": 0
+ },
+ "hits": {
+  "total": {
+   "value": 2,
+   "relation": "eq"
+  },
+  "max_score": 1.0,
+  "hits": [
+   {
+    "_index": ".opensearch-sap-detectors-config",
+    "_id": "baf8b7c4-2736-5420-a52b-8715a19a5b6e",
+    "_version": 1,
+    "_seq_no": 28,
+    "_primary_term": 1,
+    "_score": 1.0,
+    "_source": {
+     "type": "detector",
+     "name": "wazuh-ioc",
+     "detector_type": "wazuh-ioc",
+     "threat_intel_enabled": false,
+     "enabled": true,
+     "enabled_time": 1797524552797,
+     "schedule": {
+      "period": {
+       "interval": 1,
+       "unit": "MINUTES"
+      }
+     },
+     "inputs": [
+      {
+       "detector_input": {
+        "description": "Detector for wazuh-ioc integration",
+        "indices": [
+         "wazuh-events-v5-access-management",
+         "wazuh-events-v5-applications",
+         "wazuh-events-v5-cloud-services",
+         "wazuh-events-v5-network-activity",
+         "wazuh-events-v5-other",
+         "wazuh-events-v5-security",
+         "wazuh-events-v5-system-activity"
+        ],
+        "custom_rules": [],
+        "pre_packaged_rules": [
+         {
+          "id": "18461394-a2d7-5cea-905e-77568377586e"
+         }
+        ]
+       }
+      }
+     ],
+     "triggers": [],
+     "last_update_time": 1797524563462,
+     "monitor_id": [
+      "jFXPhKIB2S6KdvlS_Pjw"
+     ],
+     "workflow_ids": [
+      "8FXQhKIB2S6KdvlSJfhx"
+     ],
+     "bucket_monitor_id_rule_id": {
+      "-1": "jFXPhKIB2S6KdvlS_Pjw"
+     },
+     "rule_topic_index": ".opensearch-sap-wazuh-ioc-detectors-queries-optimized-853a5a29-67df-45b1-be39-3642449ffb33",
+     "alert_index": ".opensearch-sap-wazuh-ioc-alerts",
+     "alert_history_index": ".opensearch-sap-wazuh-ioc-alerts-history",
+     "alert_history_index_pattern": "<.opensearch-sap-wazuh-ioc-alerts-history-{now/d}-1>",
+     "findings_index": ".opensearch-sap-wazuh-ioc-findings",
+     "findings_index_pattern": "<.opensearch-sap-wazuh-ioc-findings-{now/d}-1>",
+     "source": "standard"
+    }
+   },
+   {
+    "_index": ".opensearch-sap-detectors-config",
+    "_id": "QVXXhKIB2S6KdvlSWvmo",
+    "_version": 19,
+    "_seq_no": 49,
+    "_primary_term": 1,
+    "_score": 1.0,
+    "_source": {
+     "type": "detector",
+     "name": "whatoblock",
+     "detector_type": "whatoblock",
+     "threat_intel_enabled": false,
+     "enabled": true,
+     "enabled_time": 1797525034735,
+     "schedule": {
+      "period": {
+       "interval": 1,
+       "unit": "MINUTES"
+      }
+     },
+     "inputs": [
+      {
+       "detector_input": {
+        "description": "whatoblock IP Intelligence verdicts",
+        "indices": [
+         "wazuh-events-v5-access-management",
+         "wazuh-events-v5-applications",
+         "wazuh-events-v5-cloud-services",
+         "wazuh-events-v5-network-activity",
+         "wazuh-events-v5-other",
+         "wazuh-events-v5-security",
+         "wazuh-events-v5-system-activity"
+        ],
+        "custom_rules": [
+         {
+          "id": "8aff21d6-7c66-42df-bda8-c4508c6827ee"
+         },
+         {
+          "id": "ce534e5f-46e6-40f3-8a3c-5c7adfbc4bb4"
+         },
+         {
+          "id": "9b39cff7-6ac6-4e5f-bc61-10e397360bcb"
+         },
+         {
+          "id": "f6a1eb98-6930-4425-90c5-766b2046e721"
+         },
+         {
+          "id": "39b4be6d-7204-42d4-82c7-de5b6d369fe4"
+         }
+        ],
+        "pre_packaged_rules": []
+       }
+      }
+     ],
+     "triggers": [],
+     "last_update_time": 1797526138643,
+     "monitor_id": [
+      "PlXXhKIB2S6KdvlSV_lJ"
+     ],
+     "workflow_ids": [
+      "QFXXhKIB2S6KdvlSWvkF"
+     ],
+     "bucket_monitor_id_rule_id": {
+      "-1": "PlXXhKIB2S6KdvlSV_lJ"
+     },
+     "rule_topic_index": ".opensearch-sap-whatoblock-detectors-queries-optimized-e1dd089c-9b2c-4a43-9184-a8cab00ae97b",
+     "alert_index": ".opensearch-sap-whatoblock-alerts",
+     "alert_history_index": ".opensearch-sap-whatoblock-alerts-history",
+     "alert_history_index_pattern": "<.opensearch-sap-whatoblock-alerts-history-{now/d}-1>",
+     "findings_index": ".opensearch-sap-whatoblock-findings",
+     "findings_index_pattern": "<.opensearch-sap-whatoblock-findings-{now/d}-1>",
+     "source": "custom"
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,62 @@
+{
+ "timestamp": "2026-12-17T10:12:04.230+0000",
+ "rule": {
+  "level": 5,
+  "description": "sshd: authentication failed.",
+  "id": "5760",
+  "mitre": {
+   "id": [
+    "T1110.001",
+    "T1021.004"
+   ],
+   "tactic": [
+    "Credential Access",
+    "Lateral Movement"
+   ],
+   "technique": [
+    "Password Guessing",
+    "SSH"
+   ]
+  },
+  "firedtimes": 1,
+  "mail": false,
+  "groups": [
+   "syslog",
+   "sshd",
+   "authentication_failed"
+  ],
+  "gdpr": [
+   "IV_35.7.d",
+   "IV_32.2"
+  ],
+  "pci_dss": [
+   "10.2.4",
+   "10.2.5"
+  ]
+ },
+ "agent": {
+  "id": "001",
+  "name": "web01",
+  "ip": "192.168.1.20"
+ },
+ "manager": {
+  "name": "wazuh.manager"
+ },
+ "id": "1797502324.6011",
+ "full_log": "Dec 17 10:12:01 web01 sshd[2211]: Failed password for root from 10.0.0.5 port 51234 ssh2",
+ "predecoder": {
+  "program_name": "sshd",
+  "timestamp": "Dec 17 10:12:01",
+  "hostname": "web01"
+ },
+ "decoder": {
+  "parent": "sshd",
+  "name": "sshd"
+ },
+ "data": {
+  "srcip": "10.0.0.5",
+  "srcport": "51234",
+  "dstuser": "root"
+ },
+ "location": "/var/log/auth.log"
+}

@@ -1,0 +1,79 @@
+{
+ "took": 8,
+ "timed_out": false,
+ "_shards": {
+  "total": 1,
+  "successful": 1,
+  "skipped": 0,
+  "failed": 0
+ },
+ "hits": {
+  "total": {
+   "value": 1,
+   "relation": "eq"
+  },
+  "max_score": 1.0,
+  "hits": [
+   {
+    "_index": ".opensearch-sap--job",
+    "_id": "SBX_g6IBnm0QBdR61LRY",
+    "_version": 2,
+    "_seq_no": 16,
+    "_primary_term": 2,
+    "_score": 1.0,
+    "_source": {
+     "source_config": {
+      "name": "whatoblock bl-rec000000001",
+      "format": "STIX2",
+      "type": "IOC_UPLOAD",
+      "description": "whatoblock blocklist feed bl-rec000000001",
+      "created_by_user": {
+       "name": "admin",
+       "backend_roles": [
+        "admin"
+       ],
+       "roles": [
+        "all_access"
+       ],
+       "user_requested_tenant": null,
+       "user_requested_tenant_access": "WRITE",
+       "custom_attribute_names": []
+      },
+      "source": {
+       "ioc_upload": {
+        "file_name": "bl-rec000000001.json",
+        "iocs": []
+       }
+      },
+      "ioc_schema": null,
+      "created_at": 1797510911064,
+      "enabled_time": null,
+      "last_update_time": 1797510911558,
+      "schedule": null,
+      "state": "AVAILABLE",
+      "refresh_type": "FULL",
+      "last_refreshed_time": 1797510911142,
+      "last_refreshed_user": {
+       "name": "admin",
+       "backend_roles": [
+        "admin"
+       ],
+       "roles": [
+        "all_access"
+       ],
+       "user_requested_tenant": null,
+       "user_requested_tenant_access": "WRITE",
+       "custom_attribute_names": []
+      },
+      "enabled": false,
+      "enabled_for_scan": true,
+      "ioc_types": [
+       "ipv4-addr",
+       "ipv6-addr"
+      ]
+     }
+    }
+   }
+  ]
+ }
+}

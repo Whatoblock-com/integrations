@@ -1,0 +1,16 @@
+opencti:
+  url: 'http://localhost:8080'
+  token: 'ChangeMe'
+
+connector:
+  id: 'ChangeMe' # a UUIDv4 of your choice
+  type: 'INTERNAL_ENRICHMENT'
+  name: 'whatoblock IP Intelligence'
+  scope: 'IPv4-Addr,IPv6-Addr'
+  auto: false # true looks up every new IP observable, and each lookup counts against your allowance
+  log_level: 'error'
+  max_tlp: 'TLP:AMBER' # observables marked above this level are never sent to the API
+
+whatoblock:
+  api_key: 'ChangeMe'
+  # suspicious_indicators: false # also create an indicator for suspicious answers while their valid_until lies ahead

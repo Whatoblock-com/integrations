@@ -1,0 +1,241 @@
+import pytest
+from conftest import message
+from pycti import Indicator
+
+from whatoblock.client import WhatoblockError
+from whatoblock.connector import tlp_rank
+from whatoblock.converter import AUTHOR
+
+
+def by_type(bundle, stix_type):
+    return [o for o in bundle["objects"] if o["type"] == stix_type]
+
+
+def observable(bundle, ip):
+    return next(o for o in bundle["objects"] if o.get("value") == ip)
+
+
+def ext(obj):
+    return next(iter(obj["extensions"].values()))
+
+
+def our_indicator(ip, revoked=False, author=AUTHOR.id):
+    return {
+        "id": "indicator-internal-id",
+        "standard_id": Indicator.generate_id(f"[ipv4-addr:value = '{ip}']"),
+        "revoked": revoked,
+        "createdBy": {"standard_id": author},
+    }
+
+
+def test_malicious_creates_an_indicator_until_valid_until(make_connector, helper):
+    connector = make_connector("malicious-222.140.182.96.json")
+    result = connector.process_message(message("222.140.182.96"))
+
+    assert result == "malicious (score 88), indicator valid until 2027-01-05T02:00:00Z"
+    [bundle] = helper.sent
+    ip = observable(bundle, "222.140.182.96")
+    assert ext(ip)["score"] == 88
+    assert sorted(ext(ip)["labels"]) == [
+        "whatoblock:c2_server",
+        "whatoblock:malicious",
+        "whatoblock:malicious_behaviour",
+        "whatoblock:scanning",
+    ]
+    assert ext(ip)["external_references"][0]["url"].endswith("?q=222.140.182.96")
+
+    [indicator] = by_type(bundle, "indicator")
+    assert indicator["pattern"] == "[ipv4-addr:value = '222.140.182.96']"
+    assert indicator["id"] == Indicator.generate_id(indicator["pattern"])
+    assert indicator["valid_from"] == "2026-12-07T03:00:00Z"
+    assert indicator["valid_until"] == "2027-01-05T02:00:00Z"
+    assert indicator["indicator_types"] == ["malicious-activity"]
+    assert indicator["confidence"] == 85
+    assert indicator["x_opencti_score"] == 88
+    assert indicator["x_opencti_detection"] is True
+    assert indicator["created_by_ref"] == AUTHOR.id
+
+    relationships = {r["relationship_type"]: r for r in by_type(bundle, "relationship")}
+    assert relationships["based-on"]["source_ref"] == indicator["id"]
+    assert relationships["based-on"]["target_ref"] == ip["id"]
+    assert by_type(bundle, "autonomous-system")[0]["number"] == 4837
+    assert by_type(bundle, "location")[0]["country"] == "CN"
+    assert by_type(bundle, "file")[0]["hashes"]["SHA-256"].startswith("4293c1d8")
+    assert by_type(bundle, "identity")[0]["name"] == "whatoblock"
+    helper.api.stix_domain_object.update_field.assert_not_called()
+
+
+def test_sample_served_by_two_c2s_becomes_one_file(make_connector, helper):
+    make_connector("suspicious-136.158.30.165.json").process_message(message("136.158.30.165"))
+    assert len(by_type(helper.sent[0], "file")) == 1
+
+
+def test_verdict_drop_removes_old_labels_and_revokes_our_indicator(make_connector, helper):
+    helper.api.indicator.read.return_value = our_indicator("136.158.30.165")
+    connector = make_connector("suspicious-136.158.30.165.json")
+    data = message(
+        "136.158.30.165",
+        labels=[
+            "whatoblock:malicious",
+            "whatoblock:c2_download",
+            "whatoblock:scanning",
+            "apt-x",
+        ],
+    )
+    result = connector.process_message(data)
+
+    assert result == (
+        "suspicious (score 27), removed whatoblock:c2_download, whatoblock:malicious, "
+        "indicator revoked"
+    )
+    removed = {
+        c.kwargs["label_id"] for c in helper.api.stix_cyber_observable.remove_label.call_args_list
+    }
+    assert removed == {"label-whatoblock:malicious", "label-whatoblock:c2_download"}
+    update = helper.api.stix_domain_object.update_field.call_args.kwargs
+    assert update["id"] == "indicator-internal-id"
+    assert {"key": "revoked", "value": [True]} in update["input"]
+    assert {"key": "valid_until", "value": ["2026-12-17T10:30:00Z"]} in update["input"]
+    assert {"key": "x_opencti_detection", "value": [False]} in update["input"]
+
+    [bundle] = helper.sent
+    assert by_type(bundle, "indicator") == []
+    assert sorted(ext(observable(bundle, "136.158.30.165"))["labels"]) == [
+        "whatoblock:malicious_earlier",
+        "whatoblock:scanning",
+        "whatoblock:suspicious",
+    ]
+
+
+def test_malicious_again_reactivates_and_moves_our_revoked_indicator(make_connector, helper):
+    helper.api.indicator.read.return_value = our_indicator("222.140.182.96", revoked=True)
+    make_connector("malicious-222.140.182.96.json").process_message(message("222.140.182.96"))
+
+    update = helper.api.stix_domain_object.update_field.call_args.kwargs
+    assert {"key": "revoked", "value": [False]} in update["input"]
+    assert {"key": "valid_until", "value": ["2027-01-05T02:00:00Z"]} in update["input"]
+    assert {"key": "x_opencti_score", "value": [88]} in update["input"]
+    assert {"key": "x_opencti_detection", "value": [True]} in update["input"]
+
+
+def test_indicator_of_another_author_is_left_alone(make_connector, helper):
+    helper.api.indicator.read.return_value = our_indicator(
+        "136.158.30.165", author="identity--00000000-0000-4000-8000-000000000000"
+    )
+    make_connector("suspicious-136.158.30.165.json").process_message(message("136.158.30.165"))
+    helper.api.stix_domain_object.update_field.assert_not_called()
+
+
+def test_suspicious_gets_no_indicator_by_default(make_connector, helper):
+    make_connector("suspicious-23.191.200.64.json").process_message(message("23.191.200.64"))
+    assert by_type(helper.sent[0], "indicator") == []
+
+
+def test_suspicious_indicator_when_enabled_and_valid_until_ahead(make_connector, helper):
+    connector = make_connector("suspicious-23.191.200.64.json", suspicious_indicators=True)
+    connector.process_message(message("23.191.200.64"))
+    [indicator] = by_type(helper.sent[0], "indicator")
+    assert indicator["indicator_types"] == ["anomalous-activity"]
+    assert indicator["confidence"] == 45
+    assert indicator["valid_until"] == "2026-12-24T04:00:00Z"
+    assert indicator["x_opencti_detection"] is False
+
+
+def test_suspicious_with_past_valid_until_is_context_only(make_connector, helper):
+    connector = make_connector("suspicious-136.158.30.165.json", suspicious_indicators=True)
+    connector.process_message(message("136.158.30.165"))
+    assert by_type(helper.sent[0], "indicator") == []
+
+
+def test_known_service_scores_zero_without_indicator(make_connector, helper):
+    make_connector("known_service-1.1.1.1.json").process_message(message("1.1.1.1"))
+    [bundle] = helper.sent
+    ip = observable(bundle, "1.1.1.1")
+    assert ext(ip)["score"] == 0
+    assert sorted(ext(ip)["labels"]) == [
+        "whatoblock:allowlisted",
+        "whatoblock:known_service",
+    ]
+    assert by_type(bundle, "indicator") == []
+
+
+def test_not_seen_writes_nothing_but_takes_our_verdict_off(make_connector, helper):
+    helper.api.indicator.read.return_value = our_indicator("193.0.14.129")
+    connector = make_connector("not_seen-193.0.14.129.json")
+    result = connector.process_message(
+        message("193.0.14.129", labels=["whatoblock:suspicious", "whatoblock:scanning"])
+    )
+    assert result == (
+        "not_seen (score 0), removed whatoblock:scanning, whatoblock:suspicious, indicator revoked"
+    )
+    assert helper.sent == []
+
+
+def test_not_seen_in_a_playbook_passes_the_bundle_on(make_connector, helper):
+    data = message("193.0.14.129", playbook=True)
+    make_connector("not_seen-193.0.14.129.json").process_message(data)
+    [bundle] = helper.sent
+    assert bundle["objects"] == data["stix_objects"]
+
+
+def test_ipv6_without_evidence_url(make_connector, helper):
+    connector = make_connector("suspicious-2605-a140-2087-4287--1.json")
+    connector.process_message(message("2605:a140:2087:4287::1", entity_type="IPv6-Addr"))
+    ip = observable(helper.sent[0], "2605:a140:2087:4287::1")
+    assert "external_references" not in ext(ip)
+    helper.api.indicator.read.assert_called_once_with(
+        id=Indicator.generate_id("[ipv6-addr:value = '2605:a140:2087:4287::1']")
+    )
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["error-401.json", "error-429-quota_exhausted.json", "error-503-unavailable.json"],
+)
+def test_failed_lookup_fails_the_work_and_changes_nothing(make_connector, helper, answer):
+    connector = make_connector(answer, answer)
+    data = message("222.140.182.96", labels=["whatoblock:malicious"])
+    with pytest.raises(WhatoblockError):
+        connector.process_message(data)
+    helper.api.stix_cyber_observable.remove_label.assert_not_called()
+    helper.api.stix_domain_object.update_field.assert_not_called()
+    assert helper.sent == []
+
+
+def test_failed_lookup_in_a_playbook_passes_the_bundle_on_and_fails(make_connector, helper):
+    data = message("222.140.182.96", playbook=True)
+    with pytest.raises(WhatoblockError):
+        make_connector("error-401.json").process_message(data)
+    assert [b["objects"] for b in helper.sent] == [data["stix_objects"]]
+
+
+def test_observable_above_max_tlp_is_not_sent(make_connector, helper):
+    connector = make_connector()
+    result = connector.process_message(message("222.140.182.96", markings=["TLP:RED"]))
+    assert "above CONNECTOR_MAX_TLP" in result
+    helper.api.indicator.read.assert_not_called()
+
+
+def test_network_value_is_not_looked_up(make_connector):
+    connector = make_connector()
+    assert "not a single IP address" in connector.process_message(message("1.2.3.0/24"))
+
+
+@pytest.mark.parametrize(
+    ("value", "rank"),
+    [
+        ("TLP:CLEAR", 0),
+        ("white", 0),
+        ("TLP:GREEN", 1),
+        ("amber", 2),
+        ("amber+strict", 3),
+        ("TLP:RED", 4),
+    ],
+)
+def test_tlp_rank(value, rank):
+    assert tlp_rank(value) == rank
+
+
+def test_unknown_tlp_is_refused():
+    with pytest.raises(ValueError):
+        tlp_rank("TLP:PURPLE")

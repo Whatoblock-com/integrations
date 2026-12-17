@@ -1,0 +1,35 @@
+{
+ "timestamp": "2026-12-17T10:14:02.400+0000",
+ "rule": {
+  "level": 7,
+  "description": "Integrity checksum changed.",
+  "id": "550",
+  "firedtimes": 1,
+  "mail": false,
+  "groups": [
+   "ossec",
+   "syscheck",
+   "syscheck_entry_modified",
+   "syscheck_file"
+  ]
+ },
+ "agent": {
+  "id": "001",
+  "name": "web01",
+  "ip": "192.168.1.20"
+ },
+ "manager": {
+  "name": "wazuh.manager"
+ },
+ "id": "1797502442.10011",
+ "full_log": "File '/etc/hosts' modified",
+ "syscheck": {
+  "path": "/etc/hosts",
+  "mode": "realtime",
+  "event": "modified"
+ },
+ "decoder": {
+  "name": "syscheck_integrity_changed"
+ },
+ "location": "syscheck"
+}

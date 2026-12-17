@@ -1,0 +1,25 @@
+{
+ "error": {
+  "root_cause": [
+   {
+    "type": "status_exception",
+    "reason": "No compatible Iocs were uploaded for threat intel source config whatoblock bl-rec000000001"
+   }
+  ],
+  "type": "security_analytics_exception",
+  "reason": "Failed to download and save IOCs for threat intel source config [SBX_g6IBnm0QBdR61LRY]. Set source config as REFRESH_FAILED",
+  "caused_by": {
+   "type": "exception",
+   "reason": "Failed to download and save IOCs for threat intel source config [SBX_g6IBnm0QBdR61LRY]. Set source config as REFRESH_FAILED",
+   "caused_by": {
+    "type": "security_analytics_exception",
+    "reason": "No compatible Iocs were uploaded for threat intel source config whatoblock bl-rec000000001",
+    "caused_by": {
+     "type": "status_exception",
+     "reason": "No compatible Iocs were uploaded for threat intel source config whatoblock bl-rec000000001"
+    }
+   }
+  }
+ },
+ "status": 500
+}

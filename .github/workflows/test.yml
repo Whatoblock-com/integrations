@@ -1,0 +1,53 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.dir }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - dir: misp
+            python: "3.10"
+            install: pip install requests pytest ruff
+          - dir: cortex
+            python: "3.10"
+            install: pip install -r analyzers/Whatoblock/requirements.txt pytest ruff
+          - dir: opencti
+            python: "3.12"
+            install: pip install -r tests/test-requirements.txt ruff
+          - dir: splunk
+            python: "3.13"
+            install: pip install -r tests/requirements.txt ruff
+          - dir: elastic
+            python: "3.10"
+            install: pip install -e ".[test]"
+          - dir: wazuh
+            python: "3.10"
+            install: pip install -r requirements-test.txt
+          - dir: wazuh5
+            python: "3.9"
+            install: pip install -r requirements-test.txt
+          - dir: opensearch
+            python: "3.10"
+            install: pip install -r requirements-test.txt
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: ${{ matrix.install }}
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest

@@ -1,0 +1,14 @@
+# Lint and test settings only: the integration is installed by copying files, see README.md.
+# Test dependencies: pip install -r requirements-test.txt
+
+[tool.ruff]
+line-length = 100
+# The Python that ships with Wazuh 4.14 is 3.10.
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]

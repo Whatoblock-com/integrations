@@ -1,0 +1,28 @@
+{
+  "title": "whatoblock IP Intelligence",
+  "slug": "whatoblock",
+  "description": "Looks up IPv4 and IPv6 observables in the whatoblock IP Intelligence API, which gives each address a verdict (malicious, suspicious, known_service or not_seen) from honeypot sensor evidence: scanning, exploit payloads, botnet C2 activity, proxy and Tor exit use.\n\nThe connector labels the observable with the verdict and its reasons, sets its score, links the evidence page, its autonomous system, country and C2 sample hashes, and creates an indicator for malicious answers that expires at the answer's valid_until. On later lookups it removes labels that no longer apply and revokes its indicator when the verdict drops.",
+  "short_description": "Verdicts for IP addresses from honeypot sensor evidence, with expiring indicators for malicious addresses.",
+  "logo": null,
+  "use_cases": [
+    "Detection & Response Enablement",
+    "Infrastructure & Attack Surface Visibility"
+  ],
+  "solution_categories": [
+    "Enrichment & Reputation"
+  ],
+  "license_type": "Commercial",
+  "contact": "ops@whatoblock.com",
+  "verified": false,
+  "last_verified_date": null,
+  "playbook_supported": true,
+  "max_confidence_level": 85,
+  "support_version": ">=7.0.0",
+  "subscription_link": "https://whatoblock.com/pricing",
+  "source_code": "https://github.com/Whatoblock-com/integrations/tree/main/opencti",
+  "manager_supported": false,
+  "error_observability": false,
+  "container_version": null,
+  "container_image": null,
+  "container_type": "INTERNAL_ENRICHMENT"
+}

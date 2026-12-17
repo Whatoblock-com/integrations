@@ -1,0 +1,5 @@
+build/
+dist/
+TA-whatoblock/bin/lib/
+TA-whatoblock/local/
+__pycache__/

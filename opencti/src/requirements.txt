@@ -1,0 +1,4 @@
+pycti==7.261210.0
+PyYAML>=6.0
+requests>=2.31
+stix2>=3.0
