@@ -122,7 +122,9 @@ Each run reads the findings stamped since ten minutes before the end of the last
 carry the time of their event and are written a minute or two after it. Addresses go to the API in
 batches of 50, sent at least 1,1 seconds apart. A rate limit or a 502, 503 or 504 answer is tried
 twice more after its `Retry-After` (up to 60 seconds), and a batch that still fails leaves its
-addresses and the rest as not checked for the next run. It prints a summary such as
+addresses and the rest as not checked for the next run. A batch refused as too large (413) is split in
+half and sent again, down to single addresses. Redirects are never followed, so the key goes to the API
+host only: a 3xx answer is an error such as `http_301`. It prints a summary such as
 `{"looked_up": 4, "verdicts": {"malicious": 1, "suspicious": 1, "known_service": 1, "not_seen": 1}, "not_checked": 0, "errors": []}`,
 which `journalctl -u whatoblock-wazuh5-enrich` shows. Answers are kept in
 `/var/lib/whatoblock-wazuh5/enrich.json`.
@@ -131,21 +133,24 @@ which `journalctl -u whatoblock-wazuh5-enrich` shows. Answers are kept in
 
 | Verdict | Finding | Level |
 |---|---|---|
-| malicious | `whatoblock: malicious address 222.140.182.96` | high |
-| suspicious, while its `valid_until` lies ahead | `whatoblock: suspicious address 23.191.200.64` | medium |
-| known_service | `whatoblock: known service 1.1.1.1` | informational |
+| malicious, while its `valid_until` lies ahead | `whatoblock: malicious address 203.0.113.96` | high |
+| suspicious, while its `valid_until` lies ahead | `whatoblock: suspicious address 203.0.113.64` | medium |
+| known_service | `whatoblock: known service 198.51.100.11` | informational |
 | not_seen | none, the event is kept | |
-| the lookup failed | `whatoblock: address 23.191.200.64 not checked` | low |
+| the lookup failed | `whatoblock: address 203.0.113.64 not checked` | low |
 
-A fresh answer's `valid_until` always lies ahead. A suspicious answer whose `valid_until` has passed gets
-the tag `whatoblock:expired` and no finding. A failed lookup is written once, and the address is tried
-again on every run for a day. Private and reserved addresses are not looked up.
+Answers come from the latest snapshot of the API, so a fresh answer's `valid_until` can have passed
+already. A malicious or suspicious answer whose `valid_until` has passed gets the tag
+`whatoblock:expired` and no finding. A failed lookup is written once, and the address is tried again on
+every run for a day. An answer that is not what the API sends is written as not checked
+(`bad_response`) and asked for again after an hour at the earliest. Private and reserved addresses are
+not looked up.
 
 The findings go to `wazuh-findings-v5-security` and their event to `wazuh-events-v5-security`, with:
 
 | Field | Holds |
 |---|---|
-| `message` | `222.140.182.96 is malicious until 2027-01-05T02:00:00Z: c2_server, malicious_behaviour, scanning` |
+| `message` | `203.0.113.96 is malicious until 2027-01-05T02:00:00Z: c2_server, malicious_behaviour, scanning` |
 | `tags` | `whatoblock`, and `whatoblock:<verdict>`, `whatoblock:not_checked` or `whatoblock:expired` |
 | `threat.indicator.ip`, `related.ip` | the address |
 | `threat.indicator.type` | `ipv4-addr` or `ipv6-addr` |
@@ -181,9 +186,9 @@ them. A run that changes no list promotes nothing. It prints a summary such as
 
 | Verdict | Listed | Finding on each event from the address | Level |
 |---|---|---|---|
-| malicious | until its `valid_until` | `whatoblock list: malicious source 222.140.182.96` | high |
-| suspicious | while its `valid_until` lies ahead | `whatoblock list: suspicious source 23.191.200.64` | medium |
-| known_service | for a day after the lookup | `whatoblock list: known service 1.1.1.1` | informational |
+| malicious | until its `valid_until` | `whatoblock list: malicious source 203.0.113.96` | high |
+| suspicious | while its `valid_until` lies ahead | `whatoblock list: suspicious source 203.0.113.64` | medium |
+| known_service | for a day after the lookup | `whatoblock list: known service 198.51.100.11` | informational |
 | not_seen | no | none | |
 | not checked | the earlier entry stays, the next run tries again | | |
 
@@ -199,7 +204,7 @@ their findings go to the findings data stream of the event, next to the findings
 | `--field FIELD` | `source.ip` | Address field of the findings, repeat for more |
 | `--min-level LEVEL` | `low` | Look up the addresses of findings of this level and above |
 | `--batch-size N` | `50` | Addresses per request, up to your plan's addresses per request |
-| `--api-url URL` | `https://api.whatoblock.com` | The API address |
+| `--api-url URL` | `https://api.whatoblock.com` | The API address, https only (plain http only for a local stand in on localhost) |
 | `--file PATH` | | `rules` only: also look up the addresses in this file, one per line |
 | `--output PATH` | `/var/log/whatoblock/verdicts.ndjson` | `enrich` only: where the lines go |
 | `--api-key-file`, `--state` | `/etc/whatoblock/api-key`, `/var/lib/whatoblock-wazuh5/COMMAND.json` | Where the files are |
@@ -240,8 +245,10 @@ their findings go to the findings data stream of the event, next to the findings
 - `install` stops with `another root decoder`: see Load the integration above.
 - List findings missing: look for `Query string length exceeds` in the indexer log.
 - Exit status 2 means some addresses were not checked (the summary lists the errors), 1 that the indexer
-  refused a request or could not be reached. A failed `rules` run is completed by the next one.
-- `413 batch_too_large`: `--batch-size` is above your plan's addresses per request.
+  refused a request or could not be reached, 3 that another run of the same command was still going. A
+  failed `rules` run is completed by the next one.
+- `413 batch_too_large`: `--batch-size` is above your plan's addresses per request. Batches are split
+  until they fit, which takes more requests: lower `--batch-size`.
 
 ## Upgrade from 1.0.0
 
@@ -252,7 +259,8 @@ settings and the state files, and promotes the changes. The decoder file moved t
 
 ## Uninstall
 
-1. Stop the timers and remove the units:
+1. Stop the timers and remove the units. systemctl names a timer you never installed as not loaded,
+   and stops the other one all the same:
 
    ```sh
    systemctl disable --now whatoblock-wazuh5-enrich.timer whatoblock-wazuh5-rules.timer

@@ -17,11 +17,13 @@ keeps the line the address had and tries again on the next run.
 """
 
 import argparse
+import fcntl
 import ipaddress
 import json
 import os
 import sys
 import time
+import urllib.parse
 import uuid
 from collections import Counter
 from datetime import datetime, timezone
@@ -30,7 +32,7 @@ from pathlib import Path
 import requests
 import yaml
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 API_URL = "https://api.whatoblock.com"
 INDEXER_URL = "https://localhost:9200"
 CM = "/_plugins/_content_manager"
@@ -53,6 +55,7 @@ INTEGRATION = "whatoblock"
 DECODER = "decoder/whatoblock/0"
 DECODER_FILE = "decoder_whatoblock_0.yml"
 LEVELS = ["informational", "low", "medium", "high", "critical"]
+VERDICTS = ("malicious", "suspicious", "known_service", "not_seen")
 
 # The smallest plan's addresses per request. Larger plans can raise it with --batch-size.
 BATCH_SIZE = 50
@@ -62,6 +65,10 @@ PENDING_SECONDS = 86400
 MAX_RETRY_AFTER = 60
 # The API takes about one request a second per account: batches are sent no closer than this.
 REQUEST_INTERVAL = 1.1
+# An answer longer than this per address asked for is refused as bad_response.
+MAX_BYTES_PER_ADDRESS = 262144
+# Wait before retrying a 502 or 504, which come without Retry-After.
+BACKOFF_SECONDS = 30
 ATTEMPTS = 3
 # Findings carry the time of their event and are written a minute or two after it, so each run
 # reads back this far before the end of the last one.
@@ -77,10 +84,11 @@ LIST_RULES = {
 
 
 class ApiError(Exception):
-    def __init__(self, code, message="", retry_after=None):
+    def __init__(self, code, message="", retry_after=None, status=None):
         super().__init__(f"{code}: {message}" if message else code)
         self.code = code
         self.retry_after = retry_after
+        self.status = status
 
 
 class IndexerError(Exception):
@@ -140,6 +148,8 @@ def main(argv=None):
             help="addresses per request, up to your plan's limit (default: %(default)s)",
         )
     args = parser.parse_args(argv)
+    if not allowed_url(getattr(args, "api_url", API_URL)):
+        parser.error("--api-url must start with https:// (http only for localhost)")
 
     indexer = Indexer(
         args.indexer,
@@ -176,8 +186,20 @@ class Indexer:
 
 
 def run(args, indexer):
-    now = time.time()
     state_path = args.state or f"/var/lib/whatoblock-wazuh5/{args.command}.json"
+    os.makedirs(os.path.dirname(os.path.abspath(state_path)), exist_ok=True)
+    # Two runs at once would look up the same addresses and overwrite each other's state.
+    with open(f"{state_path}.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("another whatoblock-wazuh5 run is in progress", file=sys.stderr)
+            return 3
+        return run_locked(args, indexer, state_path)
+
+
+def run_locked(args, indexer, state_path):
+    now = time.time()
     state = load_state(state_path)
     with open(args.api_key_file) as f:
         api_key = f.read().strip()
@@ -188,16 +210,21 @@ def run(args, indexer):
         with open(args.file) as f:
             seen += [line.strip() for line in f if line.strip() and not line.startswith("#")]
     known, pending = state["addresses"], state["pending"]
+    # Answers that were not what the API sends are not asked for again for an hour: the lookup
+    # was counted, and asking every run would count it every run.
+    refused = state.setdefault("refused", {})
     due = [
         address
         for address in dict.fromkeys(list(pending) + seen)
-        if is_global(address) and not checked_lately(known.get(address), now)
+        if is_global(address)
+        and not checked_lately(known.get(address), now)
+        and now - refused.get(address, 0) >= CACHE_SECONDS
     ]
 
     if state["quota_until"] > now:
-        answers, unchecked = {}, dict.fromkeys(due, "quota_exhausted")
+        answers, unchecked, malformed = {}, dict.fromkeys(due, "quota_exhausted"), set()
     else:
-        answers, unchecked, quota_until = lookup(
+        answers, unchecked, quota_until, malformed = lookup(
             due, api_key, args.batch_size, now, args.api_url.rstrip("/")
         )
         state["quota_until"] = quota_until
@@ -205,14 +232,21 @@ def run(args, indexer):
     for address, answer in answers.items():
         known[address] = {
             "verdict": answer["verdict"],
-            "valid_until": answer["valid_until"],
+            "valid_until": answer.get("valid_until"),
             "checked": now,
         }
         pending.pop(address, None)
+        refused.pop(address, None)
     for address in unchecked:
-        pending.setdefault(address, now)
+        if address in malformed:
+            refused[address] = now
+            pending.pop(address, None)
+        else:
+            pending.setdefault(address, now)
     for address in [a for a, first in pending.items() if now - first > PENDING_SECONDS]:
         del pending[address]
+    for address in [a for a, checked in refused.items() if now - checked >= CACHE_SECONDS]:
+        del refused[address]
     for address in [a for a, entry in known.items() if keep_until(entry) <= now]:
         del known[address]
 
@@ -248,7 +282,7 @@ def load_state(path):
         with open(path) as f:
             return json.load(f)
     except FileNotFoundError:
-        return {"until": None, "addresses": {}, "pending": {}, "quota_until": 0}
+        return {"until": None, "addresses": {}, "pending": {}, "quota_until": 0, "refused": {}}
 
 
 def save_state(path, state):
@@ -312,12 +346,14 @@ def keep_until(entry):
 
 
 def lookup(addresses, api_key, batch_size, now, url=API_URL):
-    """Answers by the address as sent, the addresses not checked with the reason, and the time
-    until which the allowance is used up (0 when it is not).
+    """Answers by the address as sent, the addresses not checked with the reason, the time until
+    which the allowance is used up (0 when it is not), and the addresses whose entry in an answered
+    batch was missing or not what the API sends.
 
-    After a request fails, or the allowance runs out, the remaining batches are not sent.
+    A batch refused as too large is split in half, down to single addresses. After any other
+    failed request, or when the allowance runs out, the remaining batches are not sent.
     """
-    answers, unchecked, quota_until = {}, {}, 0
+    answers, unchecked, quota_until, malformed = {}, {}, 0, set()
     session = requests.Session()
     session.headers.update(
         {
@@ -327,36 +363,113 @@ def lookup(addresses, api_key, batch_size, now, url=API_URL):
         }
     )
     pacer = Pacer()
-    for start in range(0, len(addresses), batch_size):
-        batch = addresses[start : start + batch_size]
+    queue = [
+        addresses[start : start + batch_size] for start in range(0, len(addresses), batch_size)
+    ]
+    while queue:
+        batch = queue.pop(0)
         try:
-            body = post_batch(session, url, batch, pacer)
-            found = {}
-            for entry in body["results"]:
-                sent = entry.get("input") or entry["ip"]
-                found[sent] = entry if entry.get("verdict") else entry.get("error", "bad_response")
-            for entry in body.get("errors") or []:
-                found[entry["input"]] = entry["error"]
+            found = entries_by_address(post_batch(session, url, batch, pacer))
         except ApiError as e:
+            if e.status == 413 and len(batch) > 1:
+                half = len(batch) // 2
+                queue[:0] = [batch[:half], batch[half:]]
+                continue
             print(f"lookup failed: {e}", file=sys.stderr)
-            unchecked.update(dict.fromkeys(addresses[start:], e.code))
+            if e.status == 413:
+                unchecked[batch[0]] = "batch_too_large"
+                continue
+            rest = batch + [address for later in queue for address in later]
+            unchecked.update(dict.fromkeys(rest, e.code))
             if e.code == "quota_exhausted" and e.retry_after:
                 quota_until = now + e.retry_after
             break
-        except (KeyError, TypeError, AttributeError):
-            print("lookup failed: bad_response: unexpected answer", file=sys.stderr)
-            unchecked.update(dict.fromkeys(addresses[start:], "bad_response"))
-            break
         for address in batch:
-            entry = found.get(address, "bad_response")
+            entry = found.get(address)
             if isinstance(entry, dict):
                 answers[address] = entry
+            elif entry is None or entry == "bad_response":
+                unchecked[address] = "bad_response"
+                malformed.add(address)
             else:
                 unchecked[address] = entry
         if "quota_exhausted" in unchecked.values():
-            unchecked.update(dict.fromkeys(addresses[start + batch_size :], "quota_exhausted"))
+            rest = [address for later in queue for address in later]
+            unchecked.update(dict.fromkeys(rest, "quota_exhausted"))
             break
-    return answers, unchecked, quota_until
+    return answers, unchecked, quota_until, malformed
+
+
+def entries_by_address(body):
+    """The entries of a batch answer by the address as sent: an answer, an error code, or
+    "bad_response" for an answer that is not what the API sends."""
+    found = {}
+    for entry in body["results"]:
+        if not isinstance(entry, dict):
+            continue
+        sent = entry.get("input") or entry.get("ip")
+        if not isinstance(sent, str):
+            continue
+        if "verdict" not in entry and isinstance(entry.get("error"), str):
+            found[sent] = entry["error"]
+        else:
+            found[sent] = entry if valid_entry(entry) else "bad_response"
+    errors = body.get("errors")
+    for entry in errors if isinstance(errors, list) else []:
+        if isinstance(entry, dict) and isinstance(entry.get("input"), str):
+            error = entry.get("error")
+            found[entry["input"]] = error if isinstance(error, str) else "bad_response"
+    return found
+
+
+def valid_entry(entry):
+    """Whether an answer holds every field the integration reads, in the types the API sends."""
+
+    def text(value):
+        return value is None or isinstance(value, str)
+
+    def number(value):
+        return value is None or (isinstance(value, int) and not isinstance(value, bool))
+
+    def text_list(value):
+        return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+    if not isinstance(entry.get("ip"), str) or entry.get("verdict") not in VERDICTS:
+        return False
+    if not text_list(entry.get("reasons")) or not text_list(entry.get("earlier_reasons", [])):
+        return False
+    if not number(entry.get("score")):
+        return False
+    if not all(
+        text(entry.get(key)) for key in ("first_seen", "last_seen", "country", "evidence_url")
+    ):
+        return False
+    if entry.get("shared_exit") is not None and not isinstance(entry["shared_exit"], bool):
+        return False
+    asn = entry.get("asn")
+    if asn is not None and not (
+        isinstance(asn, dict) and number(asn.get("number")) and text(asn.get("name"))
+    ):
+        return False
+    usage = entry.get("usage")
+    if usage is not None and not (isinstance(usage, dict) and text(usage.get("type"))):
+        return False
+    tags = entry.get("tags", [])
+    if not isinstance(tags, list) or not all(
+        isinstance(tag, dict) and isinstance(tag.get("name"), str) for tag in tags
+    ):
+        return False
+    valid_until = entry.get("valid_until")
+    if valid_until is None:
+        # A malicious or suspicious answer always says until when it holds.
+        return entry["verdict"] not in ("malicious", "suspicious")
+    if not isinstance(valid_until, str):
+        return False
+    try:
+        parse_time(valid_until)
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 class Pacer:
@@ -380,27 +493,34 @@ def post_batch(session, url, ips, pacer):
         last = attempt == ATTEMPTS - 1
         pacer.wait()
         try:
-            response = session.post(f"{url}/v1/ip", json={"ips": ips}, headers=headers, timeout=60)
+            # Redirects are not followed: the key header would go to the host redirected to.
+            response = session.post(
+                f"{url}/v1/ip",
+                json={"ips": ips},
+                headers=headers,
+                timeout=60,
+                allow_redirects=False,
+                stream=True,
+            )
+            body = read_json(response, MAX_BYTES_PER_ADDRESS * len(ips))
         except requests.Timeout as e:
             if not last:
                 continue
             raise ApiError("timeout", str(e)) from e
-        except requests.ConnectionError as e:
+        except requests.RequestException as e:
             if not last:
                 continue
             raise ApiError("connection_failed", str(e)) from e
+        if 300 <= response.status_code < 400:
+            raise ApiError(
+                f"http_{response.status_code}",
+                "redirects are not followed",
+                status=response.status_code,
+            )
         if response.status_code == 200:
-            try:
-                body = response.json()
-            except ValueError:
-                body = None
             if not isinstance(body, dict) or not isinstance(body.get("results"), list):
-                raise ApiError("bad_response", "the answer is not the expected JSON")
+                raise ApiError("bad_response", "the answer is not the expected JSON", status=200)
             return body
-        try:
-            body = response.json()
-        except ValueError:
-            body = None
         if not isinstance(body, dict):
             body = {}
         code = body.get("code") or body.get("error") or f"http_{response.status_code}"
@@ -411,11 +531,39 @@ def post_batch(session, url, ips, pacer):
         retryable = (response.status_code == 429 and code == "rate_limited") or (
             response.status_code in (502, 503, 504)
         )
-        if not last and retryable and (wait or 1) <= MAX_RETRY_AFTER:
-            time.sleep(wait or 1)
+        delay = wait
+        if delay is None:
+            # A rate limit without Retry-After: one second. nginx sends 502 and 504 without one.
+            delay = 1 if response.status_code == 429 else BACKOFF_SECONDS
+        if not last and retryable and delay <= MAX_RETRY_AFTER:
+            time.sleep(delay)
             pacer.last = None  # Retry-After is the wait the API asks for
             continue
-        raise ApiError(code, body.get("message", ""), wait)
+        raise ApiError(code, body.get("message", ""), wait, response.status_code)
+
+
+def allowed_url(url):
+    """https only, so the key never crosses the network in clear text. Plain http is accepted for a
+    stand in on this host only."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == "https":
+        return True
+    return parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
+
+
+def read_json(response, limit):
+    """The JSON body of an API answer, or None when it is not JSON or longer than limit bytes."""
+    chunks, size = [], 0
+    for chunk in response.iter_content(65536):
+        size += len(chunk)
+        if size > limit:
+            response.close()
+            return None
+        chunks.append(chunk)
+    try:
+        return json.loads(b"".join(chunks))
+    except ValueError:
+        return None
 
 
 # enrich
@@ -425,17 +573,19 @@ def summarise(answer, now):
     """The line for one answer. Its first key must stay "whatoblock": the decoder checks for it."""
     asn = answer.get("asn") or {}
     usage = answer.get("usage") or {}
-    valid_until = answer["valid_until"]
+    valid_until = answer.get("valid_until")
     expired = bool(valid_until) and parse_time(valid_until) <= now
     return {
         "whatoblock": {
-            "message": describe(answer["ip"], answer["verdict"], answer["reasons"], valid_until),
+            "message": describe(
+                answer["ip"], answer["verdict"], answer["reasons"], valid_until, expired
+            ),
             "lookup": "ok",
             "ip": answer["ip"],
             "verdict": answer["verdict"],
-            "score": answer["score"],
+            "score": answer.get("score"),
             "reasons": answer["reasons"],
-            "earlier_reasons": answer.get("earlier_reasons") or [],
+            "earlier_reasons": strings(answer.get("earlier_reasons")),
             "valid_until": valid_until,
             "expired": expired,
             "first_seen": answer.get("first_seen"),
@@ -445,18 +595,30 @@ def summarise(answer, now):
             "asn": asn.get("number"),
             "as_name": asn.get("name"),
             "usage": usage.get("type"),
-            "tags": [tag["name"] for tag in answer.get("tags") or []][:10],
+            "tags": tag_names(answer.get("tags")),
             "evidence_url": answer.get("evidence_url"),
         }
     }
 
 
-def describe(ip, verdict, reasons, valid_until):
+def strings(values):
+    return [value for value in values if isinstance(value, str)] if isinstance(values, list) else []
+
+
+def tag_names(tags):
+    if not isinstance(tags, list):
+        return []
+    names = [tag.get("name") for tag in tags if isinstance(tag, dict)]
+    return [name for name in names if isinstance(name, str)][:10]
+
+
+def describe(ip, verdict, reasons, valid_until, expired=False):
     if verdict == "not_seen":
         return f"{ip} was not seen"
     text = f"{ip} is {verdict.replace('_', ' ')}"
     if verdict in ("malicious", "suspicious") and valid_until:
-        text += f" until {valid_until}"
+        verb = "was" if expired else "is"
+        text = f"{ip} {verb} {verdict} until {valid_until}"
     return f"{text}: {', '.join(reasons)}" if reasons else text
 
 

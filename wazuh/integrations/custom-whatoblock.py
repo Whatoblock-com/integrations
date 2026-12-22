@@ -19,12 +19,14 @@ import os
 import sqlite3
 import sys
 import time
+import urllib.parse
 from datetime import datetime, timezone
 from socket import AF_UNIX, SOCK_DGRAM, socket
 
 import requests
+import urllib3
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 WAZUH_PATH = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 LOG_FILE = f"{WAZUH_PATH}/logs/integrations.log"
 SOCKET_ADDR = f"{WAZUH_PATH}/queue/sockets/queue"
@@ -52,6 +54,8 @@ PAUSE_SECONDS = {
     "bad_response": 30,
 }
 MAX_PAUSE_SECONDS = 86400
+# An answer longer than this is refused as bad_response.
+MAX_ANSWER_BYTES = 1048576
 
 ALERT_INDEX = 1
 APIKEY_INDEX = 2
@@ -62,10 +66,11 @@ debug_enabled = False
 
 
 class LookupFailed(Exception):
-    def __init__(self, code, retry_after=None):
+    def __init__(self, code, retry_after=None, status=None):
         super().__init__(code)
         self.code = code
         self.retry_after = retry_after
+        self.status = status
 
 
 class Cache:
@@ -156,7 +161,7 @@ def enrich(alert, api_key, url, fields, timeout, cache, now=None):
     ip = ipaddress.ip_address(address)
     if ip.version == 6 and ip.ipv4_mapped:
         ip = ip.ipv4_mapped  # ::ffff:192.0.2.1 as logged by dual stack services
-    if not ip.is_global:
+    if not is_public(ip):
         debug(f"# {address} is not a public address")
         return None
     address = str(ip)
@@ -173,6 +178,10 @@ def enrich(alert, api_key, url, fields, timeout, cache, now=None):
         "field": field,
     }
     return {"integration": "whatoblock", "whatoblock": result}
+
+
+def is_public(ip):
+    return ip.is_global
 
 
 def find_address(alert, fields):
@@ -203,15 +212,22 @@ def check(address, api_key, url, timeout, cache, now):
             return {"lookup": "failed", "ip": address, "error": error}
     if not api_key:
         return {"lookup": "failed", "ip": address, "error": "no_api_key"}
+    if not allowed_url(url):
+        log(f"# Error: not looking up {address}: the API address must start with https://")
+        return {"lookup": "failed", "ip": address, "error": "insecure_url"}
     try:
         answer = lookup(address, api_key, url, timeout, time.monotonic() + DEADLINE_SECONDS)
     except LookupFailed as e:
         log(f"# Error: lookup of {address} failed: {e.code}")
+        failed = {"lookup": "failed", "ip": address, "error": e.code}
         if cache:
             pause = pause_seconds(e)
             if pause:
                 cache.put("pause", {"error": e.code}, now + pause)
-        return {"lookup": "failed", "ip": address, "error": e.code}
+            if e.code == "bad_response" and e.status == 200:
+                # Counted, but not usable: not asked for again for an hour.
+                cache.put(address, failed, now + CACHE_SECONDS)
+        return failed
     result = summarise(answer)
     if cache:
         expires = now + CACHE_SECONDS
@@ -221,11 +237,24 @@ def check(address, api_key, url, timeout, cache, now):
     return dict(result, cached=False)
 
 
+def allowed_url(url):
+    """https only, so the key never crosses the network in clear text. Plain http is accepted for a
+    stand in on this host only."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == "https":
+        return True
+    return parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
+
+
 def pause_seconds(failure):
+    status = failure.status or 0
     if failure.code in PAUSE_SECONDS:
         pause = PAUSE_SECONDS[failure.code]
-    elif failure.code.startswith("http_5"):
+    elif status >= 500 or 300 <= status < 400 or failure.code.startswith(("http_5", "http_3")):
+        # Any server error, whatever its body: nginx and the CDN answer with their own codes.
         pause = PAUSE_SECONDS["unavailable"]
+    elif status == 403:
+        pause = PAUSE_SECONDS["forbidden"]
     else:
         return 0  # a refusal of this address only, such as invalid_ip
     return min(max(pause, failure.retry_after or 0), MAX_PAUSE_SECONDS)
@@ -244,20 +273,35 @@ def lookup(address, api_key, url, timeout, deadline):
         if left < 1:
             break
         try:
+            # Redirects are not followed: the key header would go to the host redirected to.
             response = requests.get(
-                f"{url}/v1/ip/{address}", headers=headers, timeout=min(timeout, left)
+                f"{url}/v1/ip/{address}",
+                headers=headers,
+                timeout=min(timeout, left),
+                allow_redirects=False,
+                stream=True,
             )
-        except requests.Timeout:
-            failure = LookupFailed("timeout")
-            continue
-        except requests.ConnectionError:
-            failure = LookupFailed("connection_failed")
-            continue
+        except requests.RequestException as e:
+            failure = LookupFailed("timeout" if timed_out(e) else "connection_failed")
+            if not_sent(e):
+                continue
+            # The request may have reached the API, which counts a lookup even when its answer
+            # never arrives: asking again could count the address twice.
+            break
+        try:
+            body = read_json(response)
+        except requests.RequestException as e:
+            # The answer broke off or stalled while it was read: the lookup was counted.
+            failure = LookupFailed("timeout" if timed_out(e) else "connection_failed")
+            break
+        if 300 <= response.status_code < 400:
+            failure = LookupFailed(f"http_{response.status_code}", status=response.status_code)
+            break
         if response.status_code == 200:
-            return valid_answer(response)
-        code = error_code(response)
+            return valid_answer(body)
+        code = error_code(response, body)
         wait = retry_after(response)
-        failure = LookupFailed(code, wait)
+        failure = LookupFailed(code, wait, response.status_code)
         retryable = (response.status_code == 429 and code == "rate_limited") or (
             response.status_code == 503
         )
@@ -269,30 +313,96 @@ def lookup(address, api_key, url, timeout, deadline):
     raise failure
 
 
-def valid_answer(response):
+def not_sent(error):
+    """Whether a failed request never reached the API (no connection made), so asking again
+    cannot count the address twice."""
+    if isinstance(error, requests.ConnectTimeout):
+        return True
+    reason = getattr(error.args[0], "reason", None) if error.args else None
+    return isinstance(reason, urllib3.exceptions.NewConnectionError)
+
+
+def timed_out(error):
+    if isinstance(error, requests.Timeout):
+        return True
+    cause = error.args[0] if error.args else None
+    cause = getattr(cause, "reason", cause)
+    return isinstance(cause, urllib3.exceptions.ReadTimeoutError)
+
+
+def read_json(response):
+    """The JSON body, or None when it is not JSON or longer than MAX_ANSWER_BYTES."""
+    chunks, size = [], 0
+    for chunk in response.iter_content(65536):
+        size += len(chunk)
+        if size > MAX_ANSWER_BYTES:
+            response.close()
+            return None
+        chunks.append(chunk)
     try:
-        answer = response.json()
+        return json.loads(b"".join(chunks))
     except ValueError:
-        answer = None
-    if (
-        not isinstance(answer, dict)
-        or answer.get("verdict") not in VERDICTS
-        or not answer.get("ip")
-    ):
-        raise LookupFailed("bad_response")
-    try:
-        if answer.get("valid_until"):
-            parse_time(answer["valid_until"])
-    except (TypeError, ValueError):
-        raise LookupFailed("bad_response") from None
+        return None
+
+
+def valid_answer(answer):
+    if not isinstance(answer, dict) or not valid_entry(answer):
+        # The API answered and counted the lookup: the address is held for an hour.
+        raise LookupFailed("bad_response", status=200)
     return answer
 
 
-def error_code(response):
+def valid_entry(entry):
+    """Whether an answer holds every field the integration reads, in the types the API sends."""
+
+    def text(value):
+        return value is None or isinstance(value, str)
+
+    def number(value):
+        return value is None or (isinstance(value, int) and not isinstance(value, bool))
+
+    def text_list(value):
+        return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+    if not isinstance(entry.get("ip"), str) or entry.get("verdict") not in VERDICTS:
+        return False
+    if not text_list(entry.get("reasons")) or not text_list(entry.get("earlier_reasons", [])):
+        return False
+    if not number(entry.get("score")):
+        return False
+    if not all(
+        text(entry.get(key)) for key in ("first_seen", "last_seen", "country", "evidence_url")
+    ):
+        return False
+    if entry.get("shared_exit") is not None and not isinstance(entry["shared_exit"], bool):
+        return False
+    asn = entry.get("asn")
+    if asn is not None and not (
+        isinstance(asn, dict) and number(asn.get("number")) and text(asn.get("name"))
+    ):
+        return False
+    usage = entry.get("usage")
+    if usage is not None and not (isinstance(usage, dict) and text(usage.get("type"))):
+        return False
+    tags = entry.get("tags", [])
+    if not isinstance(tags, list) or not all(
+        isinstance(tag, dict) and isinstance(tag.get("name"), str) for tag in tags
+    ):
+        return False
+    valid_until = entry.get("valid_until")
+    if valid_until is None:
+        # A malicious or suspicious answer always says until when it holds.
+        return entry["verdict"] not in ("malicious", "suspicious")
+    if not isinstance(valid_until, str):
+        return False
     try:
-        body = response.json()
-    except ValueError:
-        body = None
+        parse_time(valid_until)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def error_code(response, body):
     if not isinstance(body, dict):
         return f"http_{response.status_code}"
     return body.get("code") or body.get("error") or f"http_{response.status_code}"

@@ -28,12 +28,15 @@
     <group>whatoblock_suspicious,</group>
   </rule>
 
-  <!-- A fresh suspicious answer's valid_until lies ahead: only a cached answer can have passed it. -->
+  <!--
+    Answers come from the latest snapshot of the API, so even a fresh answer's valid_until can have
+    passed. Such an answer no longer raises the level, as the CDB list no longer holds it.
+  -->
   <rule id="101303" level="3">
-    <if_sid>101302</if_sid>
+    <if_sid>101301, 101302</if_sid>
     <field name="whatoblock.expired">^true$</field>
-    <description>whatoblock: $(whatoblock.ip) was suspicious until $(whatoblock.valid_until) ($(whatoblock.reasons))</description>
-    <group>whatoblock_suspicious,</group>
+    <description>whatoblock: $(whatoblock.ip) was $(whatoblock.verdict) until $(whatoblock.valid_until) ($(whatoblock.reasons))</description>
+    <group>whatoblock_expired,</group>
   </rule>
 
   <!-- Level 2 is below the default log_alert_level of 3: these are not stored as alerts. -->

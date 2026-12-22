@@ -1,17 +1,27 @@
+import fcntl
 import json
 
 import pytest
-from conftest import API, INDEXER, answer_from, findings, load
+from conftest import (
+    API,
+    FIELDS_READ,
+    INDEXER,
+    WRONG_VALUES,
+    answer_from,
+    findings,
+    load,
+    with_value,
+)
 
 FINDINGS = f"{INDEXER}/wazuh-findings-v5-*/_search"
 ADDRESSES = [
-    "222.140.182.96",
-    "180.232.224.10",
-    "23.191.200.64",
-    "136.158.30.165",
-    "2605:a140:2087:4287::1",
-    "1.1.1.1",
-    "178.129.134.55",
+    "203.0.113.96",
+    "203.0.113.224",
+    "203.0.113.64",
+    "203.0.113.165",
+    "2001:db8:4287::1",
+    "198.51.100.11",
+    "198.51.100.134",
 ]
 
 
@@ -69,22 +79,22 @@ def test_writes_one_line_per_lookup(enrich, http, batch):
     assert enrich.run() == 0
     assert enrich.sent(2) == {"ips": ADDRESSES}
     assert http.calls[2].request.headers["X-API-Key"] == "test-key"
-    assert http.calls[2].request.headers["User-Agent"] == "whatoblock-wazuh5/1.1.0"
+    assert http.calls[2].request.headers["User-Agent"] == "whatoblock-wazuh5/1.1.1"
     lines = {line["ip"]: line for line in enrich.lines()}
     assert {ip: line["verdict"] for ip, line in lines.items()} == {
-        "222.140.182.96": "malicious",
-        "180.232.224.10": "malicious",
-        "23.191.200.64": "suspicious",
-        "136.158.30.165": "suspicious",
-        "2605:a140:2087:4287::1": "suspicious",
-        "1.1.1.1": "known_service",
-        "178.129.134.55": "not_seen",
+        "203.0.113.96": "malicious",
+        "203.0.113.224": "malicious",
+        "203.0.113.64": "suspicious",
+        "203.0.113.165": "suspicious",
+        "2001:db8:4287::1": "suspicious",
+        "198.51.100.11": "known_service",
+        "198.51.100.134": "not_seen",
     }
-    assert lines["222.140.182.96"] == {
-        "message": "222.140.182.96 is malicious until 2027-01-05T02:00:00Z: "
+    assert lines["203.0.113.96"] == {
+        "message": "203.0.113.96 is malicious until 2027-01-05T02:00:00Z: "
         "c2_server, malicious_behaviour, scanning",
         "lookup": "ok",
-        "ip": "222.140.182.96",
+        "ip": "203.0.113.96",
         "verdict": "malicious",
         "score": 88,
         "reasons": ["c2_server", "malicious_behaviour", "scanning"],
@@ -95,25 +105,25 @@ def test_writes_one_line_per_lookup(enrich, http, batch):
         "last_seen": "2026-12-07T03:00:00Z",
         "shared_exit": False,
         "country": "CN",
-        "asn": 4837,
-        "as_name": "CHINA UNICOM China169 Backbone",
+        "asn": 64496,
+        "as_name": "Example ISP A",
         "usage": "isp",
         "tags": ["busybox_dropper", "family_mozi", "login_bruteforce", "telnet_login_attempt"],
-        "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=222.140.182.96",
+        "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=203.0.113.96",
     }
-    assert lines["1.1.1.1"]["message"].startswith("1.1.1.1 is known service: ")
-    assert lines["178.129.134.55"]["message"] == "178.129.134.55 was not seen"
+    assert lines["198.51.100.11"]["message"].startswith("198.51.100.11 is known service: ")
+    assert lines["198.51.100.134"]["message"] == "198.51.100.134 was not seen"
 
 
 def test_line_starts_with_the_key_the_decoder_checks(enrich, http, batch):
-    enrich.findings("222.140.182.96")
+    enrich.findings("203.0.113.96")
     http.add_callback("POST", API, callback=answer_from(batch))
     enrich.run()
     assert enrich.output.read_text().startswith('{"whatoblock":{')
 
 
 def test_findings_are_read_since_the_last_run_with_an_overlap(enrich, http, batch, clock):
-    enrich.findings("222.140.182.96")
+    enrich.findings("203.0.113.96")
     http.add_callback("POST", API, callback=answer_from(batch))
     enrich.run()
     clock.now += 60
@@ -127,30 +137,30 @@ def test_findings_are_read_since_the_last_run_with_an_overlap(enrich, http, batc
 
 
 def test_aggregation_pages_are_followed(enrich, http, batch):
-    enrich.findings("222.140.182.96")
+    enrich.findings("203.0.113.96")
     http.add_callback("POST", API, callback=answer_from(batch))
     enrich.run("--field", "source.ip", "--min-level", "high")
     page2 = enrich.sent(1)
-    assert page2["aggs"]["addresses"]["composite"]["after"] == {"address": "222.140.182.96"}
+    assert page2["aggs"]["addresses"]["composite"]["after"] == {"address": "203.0.113.96"}
     assert page2["query"]["bool"]["filter"][1]["terms"]["wazuh.rule.level"] == ["high", "critical"]
 
 
 def test_an_address_is_looked_up_again_only_after_an_hour(enrich, http, batch, clock):
     http.add_callback("POST", API, callback=answer_from(batch))
-    enrich.findings("222.140.182.96")
+    enrich.findings("203.0.113.96")
     enrich.run()
     clock.now += 1800
-    enrich.findings("222.140.182.96")
+    enrich.findings("203.0.113.96")
     enrich.run()
     assert len(enrich.lines()) == 1
     clock.now += 1801
-    enrich.findings("222.140.182.96")
+    enrich.findings("203.0.113.96")
     enrich.run()
-    assert [line["ip"] for line in enrich.lines()] == ["222.140.182.96", "222.140.182.96"]
+    assert [line["ip"] for line in enrich.lines()] == ["203.0.113.96", "203.0.113.96"]
 
 
 def test_a_failed_lookup_is_written_once_and_tried_again(enrich, http, batch, clock):
-    enrich.findings("222.140.182.96", "1.1.1.1")
+    enrich.findings("203.0.113.96", "198.51.100.11")
     http.post(
         API,
         status=401,
@@ -159,15 +169,15 @@ def test_a_failed_lookup_is_written_once_and_tried_again(enrich, http, batch, cl
     assert enrich.run() == 2
     assert enrich.lines() == [
         {
-            "message": "222.140.182.96 was not checked: unauthorized",
+            "message": "203.0.113.96 was not checked: unauthorized",
             "lookup": "failed",
-            "ip": "222.140.182.96",
+            "ip": "203.0.113.96",
             "error": "unauthorized",
         },
         {
-            "message": "1.1.1.1 was not checked: unauthorized",
+            "message": "198.51.100.11 was not checked: unauthorized",
             "lookup": "failed",
-            "ip": "1.1.1.1",
+            "ip": "198.51.100.11",
             "error": "unauthorized",
         },
     ]
@@ -184,7 +194,7 @@ def test_a_failed_lookup_is_written_once_and_tried_again(enrich, http, batch, cl
 
 
 def test_quota_exhausted_stops_lookups_until_the_reset(enrich, http, batch, clock):
-    enrich.findings("222.140.182.96")
+    enrich.findings("203.0.113.96")
     http.post(
         API,
         status=429,
@@ -194,7 +204,7 @@ def test_quota_exhausted_stops_lookups_until_the_reset(enrich, http, batch, cloc
     assert enrich.run() == 2
     assert clock.slept == []
     clock.now += 600
-    enrich.findings("23.191.200.64")
+    enrich.findings("203.0.113.64")
     assert enrich.run() == 2
     assert len(http.calls) == 5
     assert [line["error"] for line in enrich.lines()] == ["quota_exhausted", "quota_exhausted"]
@@ -202,26 +212,28 @@ def test_quota_exhausted_stops_lookups_until_the_reset(enrich, http, batch, cloc
     enrich.findings()
     http.add_callback("POST", API, callback=answer_from(batch))
     assert enrich.run() == 0
-    assert enrich.sent(6) == {"ips": ["222.140.182.96", "23.191.200.64"]}
+    assert enrich.sent(6) == {"ips": ["203.0.113.96", "203.0.113.64"]}
 
 
 def test_entries_refused_partway_are_not_checked(enrich, http):
-    enrich.findings("222.140.182.96", "23.191.200.64", "136.158.30.165", "1.1.1.1", "8.8.8.8")
+    enrich.findings(
+        "203.0.113.96", "203.0.113.64", "203.0.113.165", "198.51.100.11", "198.51.100.88"
+    )
     http.post(API, json=load("api/batch-quota-partway.json"))
     assert enrich.run("--batch-size", "4") == 2
     assert len(http.calls) == 3
     lines = enrich.lines()
     assert [(line["ip"], line.get("verdict") or line["error"]) for line in lines] == [
-        ("222.140.182.96", "malicious"),
-        ("23.191.200.64", "suspicious"),
-        ("136.158.30.165", "quota_exhausted"),
-        ("1.1.1.1", "quota_exhausted"),
-        ("8.8.8.8", "quota_exhausted"),
+        ("203.0.113.96", "malicious"),
+        ("203.0.113.64", "suspicious"),
+        ("203.0.113.165", "quota_exhausted"),
+        ("198.51.100.11", "quota_exhausted"),
+        ("198.51.100.88", "quota_exhausted"),
     ]
 
 
 def test_rate_limited_batch_is_retried_with_the_same_idempotency_key(enrich, http, batch, clock):
-    enrich.findings("222.140.182.96")
+    enrich.findings("203.0.113.96")
     http.post(
         API,
         status=429,
@@ -236,7 +248,7 @@ def test_rate_limited_batch_is_retried_with_the_same_idempotency_key(enrich, htt
 
 
 def test_a_long_retry_after_is_not_waited_out(enrich, http, clock):
-    enrich.findings("222.140.182.96")
+    enrich.findings("203.0.113.96")
     http.post(
         API,
         status=429,
@@ -249,7 +261,7 @@ def test_a_long_retry_after_is_not_waited_out(enrich, http, clock):
 
 
 def test_suspicious_answer_past_its_valid_until_is_marked_expired(module, batch, clock):
-    answer = next(entry for entry in batch["results"] if entry["ip"] == "136.158.30.165")
+    answer = next(entry for entry in batch["results"] if entry["ip"] == "203.0.113.165")
     line = module.summarise(answer, clock.now)["whatoblock"]
     assert line["valid_until"] == "2026-12-15T01:00:00Z"
     assert line["expired"] is True
@@ -292,23 +304,201 @@ def test_batches_are_paced(enrich, http, batch, clock):
     ],
 )
 def test_unexpected_answers_are_not_checked(enrich, http, status, body, error, attempts):
-    enrich.findings("222.140.182.96")
+    enrich.findings("203.0.113.96")
     for _ in range(attempts):
         http.post(API, status=status, body=body, content_type="application/json")
     assert enrich.run() == 2
     assert len([call for call in http.calls if call.request.url == API]) == attempts
     assert enrich.lines() == [
         {
-            "message": f"222.140.182.96 was not checked: {error}",
+            "message": f"203.0.113.96 was not checked: {error}",
             "lookup": "failed",
-            "ip": "222.140.182.96",
+            "ip": "203.0.113.96",
             "error": error,
         }
     ]
 
 
 def test_api_url_option(enrich, http, batch):
-    enrich.findings("222.140.182.96")
+    enrich.findings("203.0.113.96")
     http.add_callback("POST", "http://127.0.0.1:8080/v1/ip", callback=answer_from(batch))
     assert enrich.run("--api-url", "http://127.0.0.1:8080/") == 0
     assert enrich.lines()[0]["verdict"] == "malicious"
+
+
+def test_redirect_is_not_followed_and_the_key_stays_with_the_api(enrich, http):
+    """requests drops Authorization on a redirect to another host, but not X-API-Key."""
+    enrich.findings("203.0.113.96")
+    http.post(API, status=301, headers={"Location": "https://other.example/v1/ip"})
+    assert enrich.run() == 2
+    assert [call.request.url for call in http.calls if "9200" not in call.request.url] == [API]
+    assert enrich.lines()[0]["error"] == "http_301"
+
+
+def test_oversized_answer_is_not_checked(enrich, http, batch, module, monkeypatch):
+    monkeypatch.setattr(module, "MAX_BYTES_PER_ADDRESS", 100)
+    enrich.findings("203.0.113.96")
+    http.add_callback("POST", API, callback=answer_from(batch))
+    assert enrich.run() == 2
+    assert enrich.lines()[0]["error"] == "bad_response"
+
+
+def test_plain_http_api_url_is_refused(enrich, http):
+    http.assert_all_requests_are_fired = False
+    with pytest.raises(SystemExit) as stop:
+        enrich.run("--api-url", "http://api.whatoblock.com")
+    assert stop.value.code == 2
+    assert len(http.calls) == 0
+
+
+def test_bad_gateway_without_retry_after_backs_off(enrich, http, batch, clock):
+    enrich.findings("203.0.113.96")
+    http.post(API, status=502, body="<html>Bad Gateway</html>")
+    http.post(API, status=504, body="")
+    http.add_callback("POST", API, callback=answer_from(batch))
+    assert enrich.run() == 0
+    assert 30 in clock.slept and clock.slept.count(30) == 2
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"valid_until": "garbage"},
+        {"valid_until": 1797000000},
+        {"reasons": None},
+        {"reasons": "c2_server"},
+        {"reasons": [1, 2]},
+        {"score": "x"},
+        {"score": True},
+        {"verdict": "weird"},
+        {"ip": None, "input": None},
+    ],
+)
+def test_malformed_entry_is_not_checked_and_not_asked_again_within_the_hour(
+    enrich, http, batch, clock, capsys, change
+):
+    """One entry the API would not send: only that address is not checked, the others are
+    answered, the state is saved, and the counted lookup is not repeated every run."""
+    bad = next(entry for entry in batch["results"] if entry["ip"] == "203.0.113.96")
+    bad.update(change)
+    if "ip" in change:
+        del bad["ip"]
+    enrich.findings("203.0.113.96", "198.51.100.11")
+    http.add_callback("POST", API, callback=lambda request: (200, {}, json.dumps(batch)))
+    assert enrich.run() == 2
+    assert "Traceback" not in capsys.readouterr().err
+    lines = {line["ip"]: line for line in enrich.lines()}
+    assert lines["203.0.113.96"]["error"] == "bad_response"
+    assert lines["198.51.100.11"]["verdict"] == "known_service"
+    state = json.loads(enrich.state.read_text())
+    assert "203.0.113.96" in state["refused"] and "203.0.113.96" not in state["pending"]
+    api_calls = [call for call in http.calls if call.request.url == API]
+    assert len(api_calls) == 1
+
+    clock.now += 60
+    assert enrich.run() == 0
+    assert len([call for call in http.calls if call.request.url == API]) == 1
+    assert len(enrich.lines()) == 2
+
+    clock.now += 3600
+    enrich.run()
+    api_calls = [call for call in http.calls if call.request.url == API]
+    assert len(api_calls) == 2
+    assert "203.0.113.96" in json.loads(api_calls[1].request.body)["ips"]
+
+
+def test_entry_missing_from_results_is_not_checked(enrich, http, batch):
+    enrich.findings("203.0.113.96", "198.51.100.11")
+    batch["results"] = [entry for entry in batch["results"] if entry["ip"] == "198.51.100.11"]
+    http.add_callback("POST", API, callback=lambda request: (200, {}, json.dumps(batch)))
+    assert enrich.run() == 2
+    assert {line["ip"]: line.get("error") for line in enrich.lines()} == {
+        "203.0.113.96": "bad_response",
+        "198.51.100.11": None,
+    }
+
+
+def test_entry_without_score_or_valid_until_is_used(enrich, http, batch):
+    entry = next(entry for entry in batch["results"] if entry["ip"] == "198.51.100.11")
+    del entry["score"]
+    del entry["valid_until"]
+    enrich.findings("198.51.100.11")
+    http.add_callback("POST", API, callback=answer_from(batch))
+    assert enrich.run() == 0
+    (line,) = enrich.lines()
+    assert line["verdict"] == "known_service" and line["score"] is None
+
+
+def test_old_state_without_refused_is_read(enrich, http, batch):
+    enrich.state.write_text(
+        json.dumps({"until": None, "addresses": {}, "pending": {}, "quota_until": 0})
+    )
+    enrich.findings("203.0.113.96")
+    http.add_callback("POST", API, callback=answer_from(batch))
+    assert enrich.run() == 0
+    assert json.loads(enrich.state.read_text())["refused"] == {}
+
+
+def test_a_second_run_at_the_same_time_stops(enrich, http, capsys):
+    http.assert_all_requests_are_fired = False
+    enrich.findings("203.0.113.96")
+    with open(f"{enrich.state}.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert enrich.run() == 3
+    assert len(http.calls) == 0
+    assert "in progress" in capsys.readouterr().err
+    assert not enrich.state.exists()
+
+
+def test_batch_too_large_is_split_down_to_single_addresses(enrich, http, batch):
+    """413: halves are sent with new Idempotency-Keys; one address still refused alone is not
+    checked as batch_too_large, the others are answered."""
+    entries = {entry["ip"]: entry for entry in batch["results"]}
+    too_large = {"error": "batch_too_large", "code": "batch_too_large", "message": ""}
+
+    def callback(request):
+        sent = json.loads(request.body)["ips"]
+        if len(sent) > 1 and "203.0.113.96" in sent or sent == ["203.0.113.96"]:
+            return 413, {}, json.dumps(too_large)
+        return 200, {}, json.dumps(dict(batch, results=[entries[ip] for ip in sent]))
+
+    enrich.findings("203.0.113.96", "203.0.113.224", "203.0.113.64", "198.51.100.11")
+    http.add_callback("POST", API, callback=callback)
+    assert enrich.run() == 2
+    api_calls = [call for call in http.calls if call.request.url == API]
+    sizes = [len(json.loads(call.request.body)["ips"]) for call in api_calls]
+    assert sizes == [4, 2, 1, 1, 2]
+    keys = [call.request.headers["Idempotency-Key"] for call in api_calls]
+    assert len(set(keys)) == len(keys)
+    lines = {line["ip"]: line for line in enrich.lines()}
+    assert lines["203.0.113.96"]["error"] == "batch_too_large"
+    assert {lines[ip]["verdict"] for ip in ("203.0.113.224", "203.0.113.64", "198.51.100.11")}
+
+
+def _api_calls(http):
+    return [call for call in http.calls if call.request.url == API]
+
+
+@pytest.mark.parametrize("value", WRONG_VALUES, ids=repr)
+@pytest.mark.parametrize("path", FIELDS_READ)
+def test_wrong_type_in_any_field_read_is_not_asked_again_within_the_hour(
+    enrich, http, batch, clock, capsys, path, value
+):
+    entry = [e for e in batch["results"] if e["ip"] == "203.0.113.96"][0]
+    http.post(API, json=dict(batch, results=[with_value(entry, path, value)]))
+    enrich.findings("203.0.113.96")
+    assert enrich.run() in (0, 2)
+    assert "Traceback" not in capsys.readouterr().err
+    clock.now += 60
+    enrich.findings("203.0.113.96")
+    assert enrich.run() == 0
+    assert len(_api_calls(http)) == 1
+
+
+@pytest.mark.parametrize("verdict", ["malicious", "suspicious"])
+def test_listed_verdict_without_valid_until_is_not_checked(enrich, http, batch, verdict):
+    entry = [e for e in batch["results"] if e["ip"] == "203.0.113.96"][0]
+    http.post(API, json=dict(batch, results=[dict(entry, verdict=verdict, valid_until=None)]))
+    enrich.findings("203.0.113.96")
+    assert enrich.run() == 2
+    assert enrich.lines()[0]["error"] == "bad_response"

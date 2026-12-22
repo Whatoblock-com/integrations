@@ -1,15 +1,11 @@
 {
- "ip": "1.1.1.1",
- "seen": true,
- "verdict": "known_service",
+ "ip": "198.51.100.129",
+ "seen": false,
+ "verdict": "not_seen",
  "score": 0,
- "reasons": [
-  "scanning_udp",
-  "spoofable_only",
-  "allowlisted"
- ],
+ "reasons": [],
  "earlier_reasons": [],
- "spoofable": true,
+ "spoofable": false,
  "shared_exit": false,
  "window": {
   "hours": 744,
@@ -17,62 +13,37 @@
   "to": "2026-12-17T10:00:00Z",
   "basis": "cti"
  },
- "first_seen": "2026-11-18T16:00:00Z",
- "last_seen": "2026-11-30T12:00:00Z",
+ "first_seen": null,
+ "last_seen": null,
  "valid_until": null,
  "observations": {
   "scanner": {
    "tcp": 0,
-   "udp": 16
+   "udp": 0
   },
   "heartbeat": 0,
   "c2_client": 0,
   "c2_server": 0,
-  "active_hours": 4
+  "active_hours": 0
  },
  "known_scanner": false,
  "ai_crawler": false,
  "web_crawler": false,
- "country": "AU",
+ "country": "NL",
  "asn": {
-  "number": 13335,
-  "name": "Cloudflare, Inc."
+  "number": 64500,
+  "name": "Example Registry E"
  },
- "hostname": "one.one.one.one",
+ "hostname": "ns.registry-e.example",
  "usage": {
   "type": "hosting",
   "confidence": "high"
  },
- "known_networks": [
-  {
-   "kind": "allowlist",
-   "provider": "cloudflare_dns",
-   "label": "Cloudflare DNS"
-  }
- ],
+ "known_networks": [],
  "vpn": null,
  "known_bots": [],
  "c2": null,
- "ports": [
-  {
-   "port": 4090,
-   "transport": "udp",
-   "events": 8,
-   "last_seen": "2026-11-25T15:00:00Z"
-  },
-  {
-   "port": 4172,
-   "transport": "udp",
-   "events": 4,
-   "last_seen": "2026-11-30T12:00:00Z"
-  },
-  {
-   "port": 64740,
-   "transport": "udp",
-   "events": 4,
-   "last_seen": "2026-11-18T16:00:00Z"
-  }
- ],
+ "ports": [],
  "cves": [],
  "tags": [],
  "sent": {
@@ -92,7 +63,7 @@
   "countries": [],
   "industries": []
  },
- "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=1.1.1.1",
+ "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=198.51.100.129",
  "as_of": {
   "lookup_snapshot": "2026-12-17T10:00:00Z",
   "feed_generation": {

@@ -43,7 +43,7 @@
   "name": "wazuh.manager"
  },
  "id": "1797502323.5402",
- "full_log": "Dec 17 10:12:01 web01 sshd[2211]: Failed password for root from 2605:a140:2087:4287::1 port 51234 ssh2",
+ "full_log": "Dec 17 10:12:01 web01 sshd[2211]: Failed password for root from 2001:db8:4287::1 port 51234 ssh2",
  "predecoder": {
   "program_name": "sshd",
   "timestamp": "Dec 17 10:12:01",
@@ -54,7 +54,7 @@
   "name": "sshd"
  },
  "data": {
-  "srcip": "2605:a140:2087:4287::1",
+  "srcip": "2001:db8:4287::1",
   "srcport": "51234",
   "dstuser": "root"
  },

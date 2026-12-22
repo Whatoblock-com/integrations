@@ -32,7 +32,8 @@ def test_parents_exist():
     by_id = rules()
     for rule in by_id.values():
         for parent in rule.iter("if_sid"):
-            assert parent.text in by_id
+            for parent_id in parent.text.split(","):
+                assert parent_id.strip() in by_id
 
 
 def test_levels():
@@ -73,9 +74,18 @@ def test_cdb_values_match_what_the_builder_writes():
 
 def _answer():
     return {
-        "ip": "222.140.182.96",
+        "ip": "203.0.113.96",
         "verdict": "malicious",
         "score": 88,
         "reasons": [],
         "valid_until": None,
     }
+
+
+def test_past_valid_until_lowers_malicious_and_suspicious():
+    """Rule 101303 takes over from 101301 and 101302 when the answer's valid_until has passed."""
+    rule = rules()["101303"]
+    parents = [p.strip() for p in rule.find("if_sid").text.split(",")]
+    assert parents == ["101301", "101302"]
+    assert rule.find("field").get("name") == "whatoblock.expired"
+    assert int(rule.get("level")) == 3

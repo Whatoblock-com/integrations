@@ -13,7 +13,9 @@ logsource:
   product: whatoblock
   category: threat
 detection:
-  condition: selection
+  condition: selection and not expired
   selection:
     wazuh.integration.name: whatoblock
     tags: "whatoblock:malicious"
+  expired:
+    tags: "whatoblock:expired"

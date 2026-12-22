@@ -5,7 +5,7 @@ import os
 import time
 
 import pytest
-from conftest import FIXTURES, ROOT, load_script
+from conftest import FIELDS_READ, FIXTURES, ROOT, WRONG_VALUES, as_public, load_script, with_value
 
 API = "https://api.whatoblock.com/v1/ip"
 WAZUH_API = "https://localhost:55000"
@@ -14,12 +14,14 @@ WAZUH_API = "https://localhost:55000"
 @pytest.fixture
 def cdb(tmp_path, monkeypatch, clock, api):
     module = load_script("whatoblock_cdb", ROOT / "cdb" / "whatoblock-cdb.py")
+    monkeypatch.setattr(module, "is_global", as_public(module.is_global))
     monkeypatch.setattr(module.time, "time", clock.time)
     monkeypatch.setattr(module.time, "sleep", clock.sleep)
     (tmp_path / "lists").mkdir()
     (tmp_path / "whatoblock.key").write_text("test-key\n")
 
     class Cdb:
+        script = module
         alerts = tmp_path / "alerts.json"
         list = tmp_path / "lists" / "whatoblock"
         state = tmp_path / "whatoblock-cdb.json"
@@ -61,59 +63,59 @@ def batch(answer):
 
 
 ADDRESSES = [
-    "222.140.182.96",
-    "180.232.224.10",
-    "23.191.200.64",
-    "136.158.30.165",
-    "2605:a140:2087:4287::1",
-    "1.1.1.1",
-    "178.129.134.55",
+    "203.0.113.96",
+    "203.0.113.224",
+    "203.0.113.64",
+    "203.0.113.165",
+    "2001:db8:4287::1",
+    "198.51.100.11",
+    "198.51.100.134",
 ]
 
 
 def test_list_holds_current_verdicts(cdb, api, batch):
     api.post(API, json=batch)
-    cdb.add_alerts(*ADDRESSES, "10.0.0.5", "222.140.182.96")
+    cdb.add_alerts(*ADDRESSES, "10.0.0.5", "203.0.113.96")
     assert cdb.run() == 0
     assert cdb.sent(0) == ADDRESSES
     assert cdb.list.read_text() == (
-        "1.1.1.1:known_service\n"
-        "180.232.224.10:malicious\n"
-        "222.140.182.96:malicious\n"
-        "23.191.200.64:suspicious\n"
+        "198.51.100.11:known_service\n"
+        "203.0.113.224:malicious\n"
+        "203.0.113.64:suspicious\n"
+        "203.0.113.96:malicious\n"
     )
     assert api.calls[0].request.headers["X-API-Key"] == "test-key"
 
 
 def test_ipv6_keys_are_quoted(cdb, api, batch):
-    entry = next(e for e in batch["results"] if e["ip"] == "2605:a140:2087:4287::1")
+    entry = next(e for e in batch["results"] if e["ip"] == "2001:db8:4287::1")
     entry.update(verdict="malicious", valid_until="2026-12-20T00:00:00Z")
     api.post(API, json=batch)
-    cdb.add_alerts("2605:a140:2087:4287::1")
+    cdb.add_alerts("2001:db8:4287::1")
     cdb.run()
-    assert '"2605:a140:2087:4287::1":malicious\n' in cdb.list.read_text()
+    assert '"2001:db8:4287::1":malicious\n' in cdb.list.read_text()
 
 
 def test_only_new_alerts_are_read(cdb, api, batch, clock):
     api.post(API, json=batch)
-    cdb.add_alerts("222.140.182.96")
+    cdb.add_alerts("203.0.113.96")
     cdb.run()
     clock.now += 7200
-    cdb.add_alerts("180.232.224.10")
+    cdb.add_alerts("203.0.113.224")
     cdb.run()
-    assert cdb.sent(1) == ["180.232.224.10"]
+    assert cdb.sent(1) == ["203.0.113.224"]
 
 
 def test_an_address_is_looked_up_again_only_after_an_hour(cdb, api, batch, clock):
     api.post(API, json=batch)
-    cdb.add_alerts("222.140.182.96")
+    cdb.add_alerts("203.0.113.96")
     cdb.run()
     clock.now += 1800
-    cdb.add_alerts("222.140.182.96")
+    cdb.add_alerts("203.0.113.96")
     cdb.run()
     assert len(api.calls) == 1
     clock.now += 1801
-    cdb.add_alerts("222.140.182.96")
+    cdb.add_alerts("203.0.113.96")
     cdb.run()
     assert len(api.calls) == 2
 
@@ -124,33 +126,33 @@ def test_rotated_alerts_file_is_read_from_the_start(cdb, api, batch, clock):
     cdb.run()
     cdb.alerts.unlink()
     clock.now += 7200
-    cdb.add_alerts("180.232.224.10")
+    cdb.add_alerts("203.0.113.224")
     cdb.run()
-    assert cdb.sent(1) == ["180.232.224.10"]
+    assert cdb.sent(1) == ["203.0.113.224"]
 
 
 def test_half_written_line_waits_for_the_next_run(cdb, api, batch, clock):
     api.post(API, json=batch)
-    cdb.add_alerts("222.140.182.96")
+    cdb.add_alerts("203.0.113.96")
     with cdb.alerts.open("a") as f:
-        f.write('{"data": {"srcip": "45.65')
+        f.write('{"data": {"srcip": "203.0')
     cdb.run()
-    assert cdb.sent(0) == ["222.140.182.96"]
+    assert cdb.sent(0) == ["203.0.113.96"]
     with cdb.alerts.open("a") as f:
-        f.write('.158.232"}}\n')
+        f.write('.113.232"}}\n')
     cdb.run()
-    assert cdb.sent(1) == ["45.65.158.232"]
+    assert cdb.sent(1) == ["203.0.113.232"]
 
 
 def test_entries_leave_the_list_when_valid_until_passes(cdb, api, batch, clock):
     api.post(API, json=batch)
     cdb.add_alerts(*ADDRESSES)
     cdb.run()
-    clock.now += 4 * 86400 + 3600  # 21 December 12:00: 180.232.224.10 ended at 06:00
+    clock.now += 4 * 86400 + 3600  # 21 December 12:00: 203.0.113.224 ended at 06:00
     cdb.run()
-    assert cdb.list.read_text() == ("222.140.182.96:malicious\n23.191.200.64:suspicious\n")
+    assert cdb.list.read_text() == ("203.0.113.64:suspicious\n203.0.113.96:malicious\n")
     state = json.loads(cdb.state.read_text())
-    assert set(state["addresses"]) == {"222.140.182.96", "23.191.200.64"}
+    assert set(state["addresses"]) == {"203.0.113.96", "203.0.113.64"}
 
 
 def test_unchecked_addresses_keep_their_line_and_are_tried_again(cdb, api, batch, answer, clock):
@@ -160,14 +162,14 @@ def test_unchecked_addresses_keep_their_line_and_are_tried_again(cdb, api, batch
     before = cdb.list.read_text()
     api.post(API, json=answer("batch-quota-partway.json"))
     clock.now += 3601
-    cdb.add_alerts("222.140.182.96", "23.191.200.64", "136.158.30.165", "1.1.1.1")
+    cdb.add_alerts("203.0.113.96", "203.0.113.64", "203.0.113.165", "198.51.100.11")
     assert cdb.run() == 2
     assert cdb.list.read_text() == before
-    assert json.loads(cdb.state.read_text())["pending"] == ["136.158.30.165", "1.1.1.1"]
+    assert json.loads(cdb.state.read_text())["pending"] == ["203.0.113.165", "198.51.100.11"]
     api.post(API, json=batch)
     clock.now += 600
     cdb.run()
-    assert cdb.sent(2) == ["136.158.30.165", "1.1.1.1"]
+    assert cdb.sent(2) == ["203.0.113.165", "198.51.100.11"]
 
 
 def test_api_failure_keeps_the_list(cdb, api, batch, clock):
@@ -185,7 +187,7 @@ def test_api_failure_keeps_the_list(cdb, api, batch, clock):
         },
     )
     clock.now += 3601
-    cdb.add_alerts("222.140.182.96")
+    cdb.add_alerts("203.0.113.96")
     assert cdb.run() == 2
     assert cdb.list.read_text() == before
 
@@ -202,7 +204,7 @@ def test_rate_limited_batch_is_retried_with_the_same_idempotency_key(cdb, api, b
         },
     )
     api.post(API, json=batch)
-    cdb.add_alerts("222.140.182.96")
+    cdb.add_alerts("203.0.113.96")
     assert cdb.run() == 0
     assert clock.slept == [2]
     keys = {call.request.headers["Idempotency-Key"] for call in api.calls}
@@ -277,7 +279,7 @@ def test_batches_are_paced(cdb, api, batch, clock):
 
 @pytest.mark.parametrize(
     "body",
-    ['{"results": [', '{"error": "unexpected"}', "[]", '{"results": [{"verdict": "malicious"}]}'],
+    ['{"results": [', '{"error": "unexpected"}', "[]"],
 )
 def test_unexpected_answer_keeps_the_list(cdb, api, batch, clock, body):
     api.post(API, json=batch)
@@ -286,39 +288,39 @@ def test_unexpected_answer_keeps_the_list(cdb, api, batch, clock, body):
     before = cdb.list.read_text()
     api.post(API, body=body, content_type="application/json")
     clock.now += 3601
-    cdb.add_alerts("222.140.182.96")
+    cdb.add_alerts("203.0.113.96")
     assert cdb.run() == 2
     assert cdb.list.read_text() == before
-    assert json.loads(cdb.state.read_text())["pending"] == ["222.140.182.96"]
+    assert json.loads(cdb.state.read_text())["pending"] == ["203.0.113.96"]
 
 
 def test_server_errors_are_retried_then_kept_for_the_next_run(cdb, api, clock):
     for _ in range(3):
         api.post(API, status=502, body="<html>Bad Gateway</html>")
-    cdb.add_alerts("222.140.182.96")
+    cdb.add_alerts("203.0.113.96")
     assert cdb.run() == 2
     assert len(api.calls) == 3
-    assert json.loads(cdb.state.read_text())["pending"] == ["222.140.182.96"]
+    assert json.loads(cdb.state.read_text())["pending"] == ["203.0.113.96"]
 
 
 def test_ipv4_mapped_address_is_listed_as_the_alert_wrote_it(cdb, api, batch):
     api.post(API, json=batch)
-    cdb.add_alerts("::ffff:222.140.182.96", "::ffff:10.0.0.1")
+    cdb.add_alerts("::ffff:203.0.113.96", "::ffff:10.0.0.1")
     cdb.run()
-    assert cdb.sent(0) == ["222.140.182.96"]
-    assert cdb.list.read_text() == '"::ffff:222.140.182.96":malicious\n'
+    assert cdb.sent(0) == ["203.0.113.96"]
+    assert cdb.list.read_text() == '"::ffff:203.0.113.96":malicious\n'
 
 
 def test_api_url_option(cdb, api, batch):
     api.post("http://127.0.0.1:8080/v1/ip", json=batch)
-    cdb.add_alerts("222.140.182.96")
+    cdb.add_alerts("203.0.113.96")
     assert cdb.run("--api-url", "http://127.0.0.1:8080/") == 0
 
 
 def test_a_second_run_at_the_same_time_stops(cdb, api, capsys):
     with open(f"{cdb.state}.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        cdb.add_alerts("222.140.182.96")
+        cdb.add_alerts("203.0.113.96")
         assert cdb.run() == 3
     assert len(api.calls) == 0
     assert "in progress" in capsys.readouterr().err
@@ -331,13 +333,13 @@ def test_rest_of_the_day_is_read_after_midnight(cdb, api, batch, clock, compress
     day = time.localtime(clock.now)
     dated = cdb.alerts.parent / str(day.tm_year) / "Dec" / f"ossec-alerts-{day.tm_mday:02d}.json"
     dated.parent.mkdir(parents=True)
-    cdb.add_alerts("222.140.182.96")
+    cdb.add_alerts("203.0.113.96")
     os.link(cdb.alerts, dated)
     cdb.run()
-    cdb.add_alerts("180.232.224.10")  # written after the run, before midnight
+    cdb.add_alerts("203.0.113.224")  # written after the run, before midnight
     clock.now += 13 * 3600 + 600  # 18 December 00:10
     cdb.alerts.unlink()
-    cdb.add_alerts("23.191.200.64")  # the new day
+    cdb.add_alerts("203.0.113.64")  # the new day
     new_day = time.localtime(clock.now)
     new_dated = dated.parent / f"ossec-alerts-{new_day.tm_mday:02d}.json"
     os.link(cdb.alerts, new_dated)
@@ -345,13 +347,171 @@ def test_rest_of_the_day_is_read_after_midnight(cdb, api, batch, clock, compress
         dated.with_name(dated.name + ".gz").write_bytes(gzip.compress(dated.read_bytes()))
         dated.unlink()
     cdb.run()
-    assert cdb.sent(1) == ["180.232.224.10", "23.191.200.64"]
+    assert cdb.sent(1) == ["203.0.113.224", "203.0.113.64"]
 
 
 def test_no_batch_is_sent_after_the_allowance_ran_out(cdb, api, answer):
     api.post(API, json=answer("batch-quota-partway.json"))
-    cdb.add_alerts("222.140.182.96", "23.191.200.64", "136.158.30.165", "1.1.1.1", "8.8.8.8")
+    cdb.add_alerts(
+        "203.0.113.96", "203.0.113.64", "203.0.113.165", "198.51.100.11", "198.51.100.88"
+    )
     assert cdb.run("--batch-size", "4") == 2
     assert len(api.calls) == 1
     pending = json.loads(cdb.state.read_text())["pending"]
-    assert pending == ["136.158.30.165", "1.1.1.1", "8.8.8.8"]
+    assert pending == ["203.0.113.165", "198.51.100.11", "198.51.100.88"]
+
+
+def test_redirect_is_not_followed_and_the_key_stays_with_the_api(cdb, api, capsys):
+    """requests drops Authorization on a redirect to another host, but not X-API-Key."""
+    api.post(API, status=301, headers={"Location": "https://other.example/v1/ip"})
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() == 2
+    assert [call.request.url for call in api.calls] == [API]
+    assert "http_301" in capsys.readouterr().err
+
+
+def test_oversized_answer_is_a_bad_response(cdb, api, batch, monkeypatch):
+    monkeypatch.setattr(cdb.script, "MAX_BYTES_PER_ADDRESS", 100)
+    api.post(API, json=batch)
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() == 2
+    assert json.loads(cdb.state.read_text())["pending"] == ["203.0.113.96"]
+
+
+def test_plain_http_api_url_is_refused(cdb, api):
+    cdb.add_alerts("203.0.113.96")
+    with pytest.raises(SystemExit) as stop:
+        cdb.run("--api-url", "http://api.whatoblock.com")
+    assert stop.value.code == 2
+    assert len(api.calls) == 0
+
+
+def test_bad_gateway_without_retry_after_backs_off(cdb, api, batch, clock):
+    api.post(API, status=502, body="<html>Bad Gateway</html>")
+    api.post(API, status=504, body="")
+    api.post(API, json=batch)
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() == 0
+    assert clock.slept[-2:] == [30, 30]
+
+
+@pytest.mark.parametrize("which", ["missing alerts", "alerts is a directory", "missing key"])
+def test_unreadable_input_file_is_one_line_and_exit_4(cdb, api, tmp_path, capsys, which):
+    cdb.add_alerts("203.0.113.96")
+    if which == "missing alerts":
+        cdb.alerts.unlink()
+    elif which == "alerts is a directory":
+        cdb.alerts.unlink()
+        cdb.alerts.mkdir()
+    else:
+        (tmp_path / "whatoblock.key").unlink()
+    assert cdb.run() == 4
+    err = capsys.readouterr().err
+    assert err.startswith("cannot read ") and err.count("\n") == 1
+    assert "Traceback" not in err
+    assert len(api.calls) == 0
+    assert not cdb.list.exists()
+
+
+MALFORMED = [
+    {"valid_until": "garbage"},
+    {"valid_until": 5},
+    {"reasons": None},
+    {"reasons": "scanning"},
+    {"reasons": [1]},
+    {"score": "88"},
+    {"score": True},
+    {"verdict": "weird"},
+    {"ip": None},
+]
+
+
+@pytest.mark.parametrize("change", MALFORMED)
+def test_malformed_entry_is_not_checked_and_asked_again_after_an_hour(
+    cdb, api, batch, clock, capsys, change
+):
+    """The lookup was counted: the next runs within the hour do not ask again for it."""
+    good = [entry for entry in batch["results"] if entry["ip"] == "203.0.113.64"][0]
+    bad = dict([entry for entry in batch["results"] if entry["ip"] == "203.0.113.96"][0])
+    bad.update(change)
+    if change.get("ip", "") is None:
+        bad.pop("input", None)
+    api.post(API, json=dict(batch, results=[bad, good]))
+    cdb.add_alerts("203.0.113.96", "203.0.113.64")
+    assert cdb.run() == 2
+    out = capsys.readouterr()
+    assert "Traceback" not in out.err
+    assert json.loads(out.out)["errors"] == ["bad_response"]
+    state = json.loads(cdb.state.read_text())
+    assert "203.0.113.64" in state["addresses"]
+    assert "203.0.113.96" not in state["addresses"]
+    assert state["pending"] == []
+    assert set(state["refused"]) == {"203.0.113.96"}
+    assert cdb.list.read_text() == "203.0.113.64:suspicious\n"
+    clock.now += 1800
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() == 0
+    assert len(api.calls) == 1
+    clock.now += 1801
+    api.post(API, json=dict(batch, results=[good | {"ip": "203.0.113.96"}]))
+    cdb.add_alerts("203.0.113.96")
+    cdb.run()
+    assert cdb.sent(1) == ["203.0.113.96"]
+
+
+def test_entry_missing_from_the_answer_is_not_asked_every_run(cdb, api, batch):
+    api.post(API, json=dict(batch, results=[]))
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() == 2
+    state = json.loads(cdb.state.read_text())
+    assert state["pending"] == [] and list(state["refused"]) == ["203.0.113.96"]
+
+
+def test_old_state_without_refused_is_read(cdb, api, batch):
+    cdb.state.write_text(json.dumps({"alerts": {}, "addresses": {}, "pending": []}))
+    api.post(API, json=batch)
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() == 0
+
+
+def test_batch_too_large_is_split_down_to_single_addresses(cdb, api, batch):
+    too_large = {"error": "batch_too_large", "code": "batch_too_large", "message": "Too many."}
+    api.post(API, status=413, json=too_large)  # 4 addresses
+    api.post(API, status=413, json=too_large)  # first 2
+    api.post(API, json=batch)  # 203.0.113.96
+    api.post(API, status=413, body="<html>413</html>")  # 203.0.113.64, still too large
+    api.post(API, json=batch)  # last 2
+    cdb.add_alerts("203.0.113.96", "203.0.113.64", "203.0.113.165", "198.51.100.11")
+    assert cdb.run("--batch-size", "4") == 2
+    sizes = [len(json.loads(call.request.body)["ips"]) for call in api.calls]
+    assert sizes == [4, 2, 1, 1, 2]
+    keys = [call.request.headers["Idempotency-Key"] for call in api.calls]
+    assert len(set(keys)) == 5
+    state = json.loads(cdb.state.read_text())
+    assert state["pending"] == ["203.0.113.64"]
+    assert "203.0.113.96" in state["addresses"] and "198.51.100.11" in state["addresses"]
+
+
+@pytest.mark.parametrize("value", WRONG_VALUES, ids=repr)
+@pytest.mark.parametrize("path", FIELDS_READ)
+def test_wrong_type_in_any_field_read_is_not_asked_again_within_the_hour(
+    cdb, api, batch, answer, clock, capsys, path, value
+):
+    entry = with_value(answer("203.0.113.96.json"), path, value)
+    api.post(API, json=dict(batch, results=[entry]))
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() in (0, 2)
+    assert "Traceback" not in capsys.readouterr().err
+    clock.now += 1800
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() == 0
+    assert len(api.calls) == 1
+
+
+@pytest.mark.parametrize("verdict", ["malicious", "suspicious"])
+def test_listed_verdict_without_valid_until_is_not_checked(cdb, api, batch, answer, verdict):
+    entry = dict(answer("203.0.113.96.json"), verdict=verdict, valid_until=None)
+    api.post(API, json=dict(batch, results=[entry]))
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() == 2
+    assert list(json.loads(cdb.state.read_text())["refused"]) == ["203.0.113.96"]

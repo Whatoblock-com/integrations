@@ -1,11 +1,15 @@
 {
- "ip": "193.0.14.129",
- "seen": false,
- "verdict": "not_seen",
+ "ip": "198.51.100.11",
+ "seen": true,
+ "verdict": "known_service",
  "score": 0,
- "reasons": [],
+ "reasons": [
+  "scanning_udp",
+  "spoofable_only",
+  "allowlisted"
+ ],
  "earlier_reasons": [],
- "spoofable": false,
+ "spoofable": true,
  "shared_exit": false,
  "window": {
   "hours": 744,
@@ -13,37 +17,62 @@
   "to": "2026-12-17T10:00:00Z",
   "basis": "cti"
  },
- "first_seen": null,
- "last_seen": null,
+ "first_seen": "2026-11-18T16:00:00Z",
+ "last_seen": "2026-11-30T12:00:00Z",
  "valid_until": null,
  "observations": {
   "scanner": {
    "tcp": 0,
-   "udp": 0
+   "udp": 16
   },
   "heartbeat": 0,
   "c2_client": 0,
   "c2_server": 0,
-  "active_hours": 0
+  "active_hours": 4
  },
  "known_scanner": false,
  "ai_crawler": false,
  "web_crawler": false,
- "country": "NL",
+ "country": "AU",
  "asn": {
-  "number": 25152,
-  "name": "Reseaux IP Europeens Network Coordination Centre (RIPE NCC)"
+  "number": 64499,
+  "name": "Example Hosting D"
  },
- "hostname": "k.root-servers.net",
+ "hostname": "resolver.hosting-d.example",
  "usage": {
   "type": "hosting",
   "confidence": "high"
  },
- "known_networks": [],
+ "known_networks": [
+  {
+   "kind": "allowlist",
+   "provider": "cloudflare_dns",
+   "label": "Cloudflare DNS"
+  }
+ ],
  "vpn": null,
  "known_bots": [],
  "c2": null,
- "ports": [],
+ "ports": [
+  {
+   "port": 4090,
+   "transport": "udp",
+   "events": 8,
+   "last_seen": "2026-11-25T15:00:00Z"
+  },
+  {
+   "port": 4172,
+   "transport": "udp",
+   "events": 4,
+   "last_seen": "2026-11-30T12:00:00Z"
+  },
+  {
+   "port": 64740,
+   "transport": "udp",
+   "events": 4,
+   "last_seen": "2026-11-18T16:00:00Z"
+  }
+ ],
  "cves": [],
  "tags": [],
  "sent": {
@@ -63,7 +92,7 @@
   "countries": [],
   "industries": []
  },
- "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=193.0.14.129",
+ "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=198.51.100.11",
  "as_of": {
   "lookup_snapshot": "2026-12-17T10:00:00Z",
   "feed_generation": {
