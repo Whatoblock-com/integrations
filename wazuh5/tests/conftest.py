@@ -134,6 +134,9 @@ class ContentManager:
         if path == "/_plugins/_security_analytics/detectors":
             self.detectors.append({"_id": "detector-1", "_source": dict(body)})
             return {"_id": "detector-1", "_version": 1, "detector": body}
+        if path.startswith("/_plugins/_security_analytics/detectors/") and method == "DELETE":
+            self.detectors = [d for d in self.detectors if d["_id"] != kind]
+            return {"_id": kind, "_version": 3}
         if path.startswith("/_plugins/_security_analytics/detectors/"):
             self.detectors[0]["_source"] = dict(body)
             return {"_id": kind, "_version": 2, "detector": body}
@@ -173,6 +176,7 @@ class ContentManager:
                 self.integration = dict(document, rules=[], decoders=[], kvdbs=[])
             elif kind == "decoders":
                 self.decoder = document
+                self.integration["decoders"].append(id)
             else:
                 self.rules[id] = document
                 self.integration["rules"].append(id)
@@ -186,6 +190,15 @@ class ContentManager:
             else:
                 self.rules[id] = dict(body["resource"], id=id)
             self.waiting["draft"].append((kind, id, "update"))
+        elif kind == "integrations":
+            assert not self.integration["rules"] and not self.integration["decoders"]
+            self.integration = None
+            self.waiting["draft"].append(("integrations", id, "remove"))
+        elif kind == "decoders":
+            assert self.policy["root_decoder"] != id
+            self.decoder = None
+            self.integration["decoders"].remove(id)
+            self.waiting["draft"].append(("decoders", id, "remove"))
         else:
             del self.rules[id]
             self.integration["rules"].remove(id)
@@ -210,7 +223,7 @@ class ContentManager:
         if space == "draft":
             self.waiting["test"] += promoted
         else:
-            self.custom_rules = list(self.integration["rules"])
+            self.custom_rules = list(self.integration["rules"]) if self.integration else []
         return {"message": "Promotion completed successfully.", "status": 200}
 
 

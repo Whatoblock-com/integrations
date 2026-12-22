@@ -1,10 +1,12 @@
 import json
 import shutil
+import sqlite3
 import subprocess
 import sys
 from socket import AF_UNIX, SOCK_DGRAM, socket
 
 import pytest
+import requests
 from conftest import FIXTURES, ROOT, load_script
 
 API = "https://api.whatoblock.com/v1/ip/"
@@ -27,6 +29,7 @@ def wazuh(tmp_path, monkeypatch, clock):
 
     class Wazuh:
         log = tmp_path / "integrations.log"
+        script = module
 
         def run(self, alert, options=None):
             """Run the integration as integratord does, return the messages sent to analysisd."""
@@ -232,12 +235,105 @@ def test_unavailable_twice_is_a_failure(wazuh, api, clock):
         api.get(
             API + "222.140.182.96",
             status=503,
-            headers={"Retry-After": "5"},
+            headers={"Retry-After": "2"},
             json={"error": "unavailable", "code": "unavailable", "message": "Try again shortly."},
         )
     (message,) = wazuh.run("sshd-manager.json")
-    assert clock.slept == [5]
+    assert clock.slept == [2]
     assert event_of(message)[1]["whatoblock"]["error"] == "unavailable"
+
+
+def test_long_retry_after_is_not_waited_for(wazuh, api, clock):
+    """integratord waits for each run: a long Retry-After makes the alert not checked at once."""
+    api.get(
+        API + "222.140.182.96",
+        status=429,
+        headers={"Retry-After": "60"},
+        json={"error": "rate_limited", "code": "rate_limited", "message": "Too many addresses."},
+    )
+    (message,) = wazuh.run("sshd-manager.json")
+    assert clock.slept == []
+    assert len(api.calls) == 1
+    assert event_of(message)[1]["whatoblock"]["error"] == "rate_limited"
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "error", "pause"),
+    [
+        (401, {"error": "unauthorized"}, "unauthorized", 60),
+        (403, {"error": "forbidden"}, "forbidden", 60),
+        (500, "Internal Server Error", "http_500", 30),
+        (502, "<html>Bad Gateway</html>", "http_502", 30),
+        (200, '{"ip": "222.1', "bad_response", 30),
+        (200, {"ip": "222.140.182.96"}, "bad_response", 30),
+        (200, ["not", "an", "object"], "bad_response", 30),
+    ],
+)
+def test_failures_pause_the_lookups(wazuh, api, clock, status, body, error, pause):
+    """A failure every alert would meet is sent as not checked without calling the API again."""
+    kwargs = {"json": body} if not isinstance(body, str) else {"body": body}
+    api.get(API + "222.140.182.96", status=status, **kwargs)
+    (first,) = wazuh.run("sshd-manager.json")
+    (second,) = wazuh.run("sshd-agent.json")
+    assert len(api.calls) == 1
+    assert event_of(first)[1]["whatoblock"]["error"] == error
+    assert event_of(second)[1]["whatoblock"]["lookup"] == "failed"
+    assert event_of(second)[1]["whatoblock"]["error"] == error
+    clock.now += pause
+    api.get(API + "136.158.30.165", status=status, **kwargs)
+    wazuh.run("sshd-agent.json")
+    assert len(api.calls) == 2
+
+
+def test_invalid_address_refusal_does_not_pause(wazuh, api, answer):
+    api.get(API + "222.140.182.96", status=400, json={"error": "invalid_ip"})
+    api.get(API + "136.158.30.165", json=answer("136.158.30.165.json"))
+    (message,) = wazuh.run("sshd-manager.json")
+    assert event_of(message)[1]["whatoblock"]["error"] == "invalid_ip"
+    (message,) = wazuh.run("sshd-agent.json")
+    assert event_of(message)[1]["whatoblock"]["lookup"] == "ok"
+
+
+def test_quota_pause_of_version_1_0_0_is_honoured(wazuh, api, clock, tmp_path):
+    """The 1.0.0 cache kept a used up allowance under the key quota_exhausted."""
+    db = sqlite3.connect(tmp_path / "whatoblock-cache.db")
+    db.execute("CREATE TABLE answers (key TEXT PRIMARY KEY, expires REAL, result TEXT)")
+    db.execute("INSERT INTO answers VALUES ('quota_exhausted', ?, '{}')", (clock.now + 600,))
+    db.commit()
+    db.close()
+    (message,) = wazuh.run("sshd-manager.json")
+    assert len(api.calls) == 0
+    assert event_of(message)[1]["whatoblock"]["error"] == "quota_exhausted"
+
+
+def test_timeout_is_named_and_retried_once(wazuh, api):
+    for _ in range(2):
+        api.get(API + "222.140.182.96", body=requests.exceptions.ReadTimeout("read timed out"))
+    (message,) = wazuh.run("sshd-manager.json")
+    assert len(api.calls) == 2
+    assert event_of(message)[1]["whatoblock"]["error"] == "timeout"
+
+
+def test_whole_run_ends_by_the_deadline(wazuh, api, monkeypatch):
+    """With little time left, no request and no wait is started."""
+    module = wazuh.script
+    start = module.time.monotonic()
+    ticks = iter([start, start, start + 19.5])
+    monkeypatch.setattr(module.time, "monotonic", lambda: next(ticks, start + 30))
+    api.get(API + "222.140.182.96", body=requests.exceptions.ReadTimeout("read timed out"))
+    (message,) = wazuh.run("sshd-manager.json")
+    assert len(api.calls) == 1
+    assert event_of(message)[1]["whatoblock"]["error"] == "timeout"
+
+
+def test_ipv4_mapped_source_is_looked_up_as_ipv4(wazuh, api, answer):
+    alert = json.loads((FIXTURES / "alerts" / "sshd-manager.json").read_text())
+    alert["data"]["srcip"] = "::ffff:222.140.182.96"
+    api.get(API + "222.140.182.96", json=answer("222.140.182.96.json"))
+    (message,) = wazuh.run(alert)
+    assert event_of(message)[1]["whatoblock"]["ip"] == "222.140.182.96"
+    alert["data"]["srcip"] = "::ffff:10.0.0.1"
+    assert wazuh.run(alert) == []
 
 
 @pytest.mark.parametrize("alert", ["sshd-private.json", "syscheck.json", "whatoblock-event.json"])
@@ -267,3 +363,11 @@ def test_wrapper_runs_the_script_with_the_wazuh_python(tmp_path):
     assert subprocess.run(command, check=False).returncode == 0
     assert subprocess.run(command[:2], check=False).returncode == 2
     assert "wrong arguments" in (ossec / "logs" / "integrations.log").read_text()
+
+
+def test_unreadable_key_file_is_sent_as_not_checked(wazuh, api, tmp_path):
+    (tmp_path / "whatoblock.key").unlink()
+    (message,) = wazuh.run("sshd-manager.json")
+    assert len(api.calls) == 0
+    assert event_of(message)[1]["whatoblock"]["error"] == "no_api_key"
+    assert "cannot read the API key" in wazuh.log.read_text()

@@ -1,4 +1,8 @@
+import fcntl
+import gzip
 import json
+import os
+import time
 
 import pytest
 from conftest import FIXTURES, ROOT, load_script
@@ -259,3 +263,95 @@ def test_reload_needs_api_credentials(cdb, monkeypatch, capsys):
     with pytest.raises(SystemExit):
         cdb.run("--reload")
     assert "WAZUH_API_USER" in capsys.readouterr().err
+
+
+def test_batches_are_paced(cdb, api, batch, clock):
+    """The API takes about one request a second: batches are never sent back to back."""
+    api.post(API, json=batch)
+    cdb.add_alerts(*[f"222.140.{i // 200}.{i % 200}" for i in range(120)])
+    cdb.run("--batch-size", "50")
+    assert len(api.calls) == 3
+    assert len(clock.slept) == 2
+    assert all(1 < seconds <= 1.1 for seconds in clock.slept)
+
+
+@pytest.mark.parametrize(
+    "body",
+    ['{"results": [', '{"error": "unexpected"}', "[]", '{"results": [{"verdict": "malicious"}]}'],
+)
+def test_unexpected_answer_keeps_the_list(cdb, api, batch, clock, body):
+    api.post(API, json=batch)
+    cdb.add_alerts(*ADDRESSES)
+    cdb.run()
+    before = cdb.list.read_text()
+    api.post(API, body=body, content_type="application/json")
+    clock.now += 3601
+    cdb.add_alerts("222.140.182.96")
+    assert cdb.run() == 2
+    assert cdb.list.read_text() == before
+    assert json.loads(cdb.state.read_text())["pending"] == ["222.140.182.96"]
+
+
+def test_server_errors_are_retried_then_kept_for_the_next_run(cdb, api, clock):
+    for _ in range(3):
+        api.post(API, status=502, body="<html>Bad Gateway</html>")
+    cdb.add_alerts("222.140.182.96")
+    assert cdb.run() == 2
+    assert len(api.calls) == 3
+    assert json.loads(cdb.state.read_text())["pending"] == ["222.140.182.96"]
+
+
+def test_ipv4_mapped_address_is_listed_as_the_alert_wrote_it(cdb, api, batch):
+    api.post(API, json=batch)
+    cdb.add_alerts("::ffff:222.140.182.96", "::ffff:10.0.0.1")
+    cdb.run()
+    assert cdb.sent(0) == ["222.140.182.96"]
+    assert cdb.list.read_text() == '"::ffff:222.140.182.96":malicious\n'
+
+
+def test_api_url_option(cdb, api, batch):
+    api.post("http://127.0.0.1:8080/v1/ip", json=batch)
+    cdb.add_alerts("222.140.182.96")
+    assert cdb.run("--api-url", "http://127.0.0.1:8080/") == 0
+
+
+def test_a_second_run_at_the_same_time_stops(cdb, api, capsys):
+    with open(f"{cdb.state}.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        cdb.add_alerts("222.140.182.96")
+        assert cdb.run() == 3
+    assert len(api.calls) == 0
+    assert "in progress" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_rest_of_the_day_is_read_after_midnight(cdb, api, batch, clock, compressed):
+    """Wazuh keeps alerts.json as a hard link to the dated file and starts a new one at midnight."""
+    api.post(API, json=batch)
+    day = time.localtime(clock.now)
+    dated = cdb.alerts.parent / str(day.tm_year) / "Dec" / f"ossec-alerts-{day.tm_mday:02d}.json"
+    dated.parent.mkdir(parents=True)
+    cdb.add_alerts("222.140.182.96")
+    os.link(cdb.alerts, dated)
+    cdb.run()
+    cdb.add_alerts("180.232.224.10")  # written after the run, before midnight
+    clock.now += 13 * 3600 + 600  # 18 December 00:10
+    cdb.alerts.unlink()
+    cdb.add_alerts("23.191.200.64")  # the new day
+    new_day = time.localtime(clock.now)
+    new_dated = dated.parent / f"ossec-alerts-{new_day.tm_mday:02d}.json"
+    os.link(cdb.alerts, new_dated)
+    if compressed:
+        dated.with_name(dated.name + ".gz").write_bytes(gzip.compress(dated.read_bytes()))
+        dated.unlink()
+    cdb.run()
+    assert cdb.sent(1) == ["180.232.224.10", "23.191.200.64"]
+
+
+def test_no_batch_is_sent_after_the_allowance_ran_out(cdb, api, answer):
+    api.post(API, json=answer("batch-quota-partway.json"))
+    cdb.add_alerts("222.140.182.96", "23.191.200.64", "136.158.30.165", "1.1.1.1", "8.8.8.8")
+    assert cdb.run("--batch-size", "4") == 2
+    assert len(api.calls) == 1
+    pending = json.loads(cdb.state.read_text())["pending"]
+    assert pending == ["136.158.30.165", "1.1.1.1", "8.8.8.8"]

@@ -69,7 +69,7 @@ def test_writes_one_line_per_lookup(enrich, http, batch):
     assert enrich.run() == 0
     assert enrich.sent(2) == {"ips": ADDRESSES}
     assert http.calls[2].request.headers["X-API-Key"] == "test-key"
-    assert http.calls[2].request.headers["User-Agent"] == "whatoblock-wazuh5/1.0.0"
+    assert http.calls[2].request.headers["User-Agent"] == "whatoblock-wazuh5/1.1.0"
     lines = {line["ip"]: line for line in enrich.lines()}
     assert {ip: line["verdict"] for ip, line in lines.items()} == {
         "222.140.182.96": "malicious",
@@ -262,3 +262,53 @@ def test_indexer_failure_changes_nothing(enrich, http):
     assert enrich.run() == 1
     assert not enrich.state.exists()
     assert not enrich.output.exists()
+
+
+def test_batches_are_paced(enrich, http, batch, clock):
+    """The API takes about one request a second: batches are never sent back to back."""
+    enrich.findings(*[f"222.140.{i // 200}.{i % 200}" for i in range(120)])
+    template = next(entry for entry in batch["results"] if entry["verdict"] == "not_seen")
+
+    def answer(request):
+        sent = json.loads(request.body)["ips"]
+        return 200, {}, json.dumps({"results": [dict(template, ip=ip) for ip in sent]})
+
+    http.add_callback("POST", API, callback=answer)
+    assert enrich.run("--batch-size", "50") == 0
+    assert len([call for call in http.calls if call.request.url == API]) == 3
+    assert len(clock.slept) == 2
+    assert all(1 < seconds <= 1.1 for seconds in clock.slept)
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "error", "attempts"),
+    [
+        (200, '{"results": [', "bad_response", 1),
+        (200, "[]", "bad_response", 1),
+        (200, '{"results": [{"verdict": "malicious"}]}', "bad_response", 1),
+        (500, "Internal Server Error", "http_500", 1),
+        (502, "<html>Bad Gateway</html>", "http_502", 3),
+        (401, '{"error": "unauthorized"}', "unauthorized", 1),
+    ],
+)
+def test_unexpected_answers_are_not_checked(enrich, http, status, body, error, attempts):
+    enrich.findings("222.140.182.96")
+    for _ in range(attempts):
+        http.post(API, status=status, body=body, content_type="application/json")
+    assert enrich.run() == 2
+    assert len([call for call in http.calls if call.request.url == API]) == attempts
+    assert enrich.lines() == [
+        {
+            "message": f"222.140.182.96 was not checked: {error}",
+            "lookup": "failed",
+            "ip": "222.140.182.96",
+            "error": error,
+        }
+    ]
+
+
+def test_api_url_option(enrich, http, batch):
+    enrich.findings("222.140.182.96")
+    http.add_callback("POST", "http://127.0.0.1:8080/v1/ip", callback=answer_from(batch))
+    assert enrich.run("--api-url", "http://127.0.0.1:8080/") == 0
+    assert enrich.lines()[0]["verdict"] == "malicious"

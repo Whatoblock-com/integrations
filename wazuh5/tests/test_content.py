@@ -30,7 +30,7 @@ def test_rules_belong_to_the_integration():
 
 
 def test_decoder_reads_the_lines_enrich_writes(module, batch, clock):
-    decoder = yaml.safe_load((CONTENT / "decoder.yml").read_text())
+    decoder = yaml.safe_load((CONTENT / "decoders" / "decoder_whatoblock_0.yml").read_text())
     assert decoder["name"] == module.DECODER
     prefix = decoder["check"].split('"', 1)[1].rsplit('"', 1)[0].replace('\\"', '"')
     line = json.dumps(module.summarise(batch["results"][0], clock.now), separators=(",", ":"))
@@ -225,3 +225,24 @@ def test_a_failed_promotion_is_completed_by_the_next_run(module, lists, indexer,
     assert lists() == 0
     assert indexer.custom_rules[-1] == "id-7"
     assert ("rules", "id-7", "add") not in indexer.waiting["draft"] + indexer.waiting["test"]
+
+
+def test_uninstall_removes_what_install_made(module, indexer, capsys):
+    assert module.main(["install"]) == 0
+    capsys.readouterr()
+    assert module.main(["uninstall"]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "detectors_deleted": ["detector-1"],
+        "resources_deleted": 6,
+    }
+    assert indexer.integration is None and indexer.decoder is None and indexer.rules == {}
+    assert indexer.policy["root_decoder"] == ""
+    assert indexer.detectors == []
+    assert indexer.waiting["test"] == []
+    assert indexer.waiting["draft"] == [("decoders", "someone-elses-decoder", "add")]
+
+
+def test_uninstall_without_the_integration_changes_nothing(module, indexer, capsys):
+    assert module.main(["uninstall"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"detectors_deleted": [], "resources_deleted": 0}
+    assert calls(indexer, "POST", "/_plugins/_content_manager/promote") == []

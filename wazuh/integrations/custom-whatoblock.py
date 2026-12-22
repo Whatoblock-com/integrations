@@ -7,6 +7,10 @@ integratord runs it as: custom-whatoblock <alert file> <api key> <hook url> [deb
 {"integration": "whatoblock", "whatoblock": {...}}, and whatoblock_rules.xml turns it into an alert.
 A failed lookup is sent as lookup "failed" without a verdict, so an outage never makes an address
 look clean.
+
+integratord runs one integration at a time and waits for it, so every alert behind a slow lookup
+waits too. A run takes DEADLINE_SECONDS at most, waits and retries included, and after a failure
+that the next alerts would meet as well the API is left alone for a while (see PAUSE_SECONDS).
 """
 
 import ipaddress
@@ -20,7 +24,7 @@ from socket import AF_UNIX, SOCK_DGRAM, socket
 
 import requests
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 WAZUH_PATH = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 LOG_FILE = f"{WAZUH_PATH}/logs/integrations.log"
 SOCKET_ADDR = f"{WAZUH_PATH}/queue/sockets/queue"
@@ -30,7 +34,24 @@ CACHE_FILE = f"{WAZUH_PATH}/tmp/whatoblock-cache.db"
 API_URL = "https://api.whatoblock.com"
 FIELDS = ["data.srcip"]
 CACHE_SECONDS = 3600
-MAX_RETRY_AFTER = 60
+VERDICTS = ("malicious", "suspicious", "known_service", "not_seen")
+# A lookup, its retry and any wait for Retry-After end within this time.
+DEADLINE_SECONDS = 20
+# A Retry-After longer than this is not waited for: the alert is sent as not checked.
+MAX_RETRY_AFTER = 3
+# After these failures, alerts are sent as not checked without calling the API for this long, or
+# for the Retry-After of the answer when it is longer (quota_exhausted: until the reset).
+PAUSE_SECONDS = {
+    "unauthorized": 60,
+    "forbidden": 60,
+    "quota_exhausted": 300,
+    "rate_limited": 10,
+    "unavailable": 30,
+    "timeout": 30,
+    "connection_failed": 30,
+    "bad_response": 30,
+}
+MAX_PAUSE_SECONDS = 86400
 
 ALERT_INDEX = 1
 APIKEY_INDEX = 2
@@ -87,9 +108,15 @@ def main(args):
         log(f"# Error: cache unavailable, looking up without it: {e}")
         cache = None
 
+    try:
+        api_key = read_api_key(args[APIKEY_INDEX])
+    except OSError as e:
+        # Sent as not checked, so a key file the wazuh user cannot read shows up as alerts.
+        log(f"# Error: cannot read the API key: {e}")
+        api_key = None
     event = enrich(
         alert,
-        api_key=read_api_key(args[APIKEY_INDEX]),
+        api_key=api_key,
         url=(args[HOOK_URL_INDEX] or API_URL).rstrip("/"),
         fields=options.get("fields") or FIELDS,
         timeout=timeout,
@@ -126,9 +153,13 @@ def enrich(alert, api_key, url, fields, timeout, cache, now=None):
         debug("# No address in the alert")
         return None
     address, field = found
-    if not ipaddress.ip_address(address).is_global:
+    ip = ipaddress.ip_address(address)
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped  # ::ffff:192.0.2.1 as logged by dual stack services
+    if not ip.is_global:
         debug(f"# {address} is not a public address")
         return None
+    address = str(ip)
 
     result = check(address, api_key, url, timeout, cache, now)
     if result["lookup"] == "ok":
@@ -163,55 +194,106 @@ def check(address, api_key, url, timeout, cache, now):
         hit = cache.get(address, now)
         if hit is not None:
             return dict(hit, cached=True)
-        # Lookups are used up until the reset: say so without asking the API for every alert.
-        if cache.get("quota_exhausted", now) is not None:
-            return {"lookup": "failed", "ip": address, "error": "quota_exhausted"}
+        # A failure every alert would meet, such as used up lookups or a wrong key: say so
+        # without asking the API again for every alert. "quota_exhausted" is the key of 1.0.0.
+        pause = cache.get("pause", now) or cache.get("quota_exhausted", now)
+        if pause is not None:
+            debug(f"# Not looking up {address}: paused after {pause.get('error')}")
+            error = pause.get("error", "quota_exhausted")
+            return {"lookup": "failed", "ip": address, "error": error}
+    if not api_key:
+        return {"lookup": "failed", "ip": address, "error": "no_api_key"}
     try:
-        answer = lookup(address, api_key, url, timeout)
+        answer = lookup(address, api_key, url, timeout, time.monotonic() + DEADLINE_SECONDS)
     except LookupFailed as e:
         log(f"# Error: lookup of {address} failed: {e.code}")
-        if cache and e.code == "quota_exhausted" and e.retry_after:
-            cache.put("quota_exhausted", {}, now + e.retry_after)
+        if cache:
+            pause = pause_seconds(e)
+            if pause:
+                cache.put("pause", {"error": e.code}, now + pause)
         return {"lookup": "failed", "ip": address, "error": e.code}
     result = summarise(answer)
     if cache:
         expires = now + CACHE_SECONDS
-        if answer["valid_until"] and parse_time(answer["valid_until"]) > now:
-            expires = min(expires, parse_time(answer["valid_until"]))
+        if result["valid_until"] and parse_time(result["valid_until"]) > now:
+            expires = min(expires, parse_time(result["valid_until"]))
         cache.put(address, result, expires)
     return dict(result, cached=False)
 
 
-def lookup(address, api_key, url, timeout):
+def pause_seconds(failure):
+    if failure.code in PAUSE_SECONDS:
+        pause = PAUSE_SECONDS[failure.code]
+    elif failure.code.startswith("http_5"):
+        pause = PAUSE_SECONDS["unavailable"]
+    else:
+        return 0  # a refusal of this address only, such as invalid_ip
+    return min(max(pause, failure.retry_after or 0), MAX_PAUSE_SECONDS)
+
+
+def lookup(address, api_key, url, timeout, deadline):
+    """The answer for one address, one retry at most, all of it before `deadline` (monotonic)."""
     headers = {
         "X-API-Key": api_key,
         "User-Agent": f"whatoblock-wazuh/{VERSION}",
         "Accept": "application/json",
     }
+    failure = LookupFailed("timeout")
     for attempt in range(2):
+        left = deadline - time.monotonic()
+        if left < 1:
+            break
         try:
-            response = requests.get(f"{url}/v1/ip/{address}", headers=headers, timeout=timeout)
-        except (requests.ConnectionError, requests.Timeout) as e:
-            if attempt == 0:
-                continue
-            raise LookupFailed("connection_failed") from e
+            response = requests.get(
+                f"{url}/v1/ip/{address}", headers=headers, timeout=min(timeout, left)
+            )
+        except requests.Timeout:
+            failure = LookupFailed("timeout")
+            continue
+        except requests.ConnectionError:
+            failure = LookupFailed("connection_failed")
+            continue
         if response.status_code == 200:
-            return response.json()
+            return valid_answer(response)
         code = error_code(response)
         wait = retry_after(response)
+        failure = LookupFailed(code, wait)
         retryable = (response.status_code == 429 and code == "rate_limited") or (
             response.status_code == 503
         )
-        if attempt == 0 and retryable and wait is not None and wait <= MAX_RETRY_AFTER:
-            time.sleep(wait)
-            continue
-        raise LookupFailed(code, wait)
+        if attempt or not retryable or wait is None or wait > MAX_RETRY_AFTER:
+            break
+        if wait >= deadline - time.monotonic() - 1:
+            break
+        time.sleep(wait)
+    raise failure
+
+
+def valid_answer(response):
+    try:
+        answer = response.json()
+    except ValueError:
+        answer = None
+    if (
+        not isinstance(answer, dict)
+        or answer.get("verdict") not in VERDICTS
+        or not answer.get("ip")
+    ):
+        raise LookupFailed("bad_response")
+    try:
+        if answer.get("valid_until"):
+            parse_time(answer["valid_until"])
+    except (TypeError, ValueError):
+        raise LookupFailed("bad_response") from None
+    return answer
 
 
 def error_code(response):
     try:
         body = response.json()
     except ValueError:
+        body = None
+    if not isinstance(body, dict):
         return f"http_{response.status_code}"
     return body.get("code") or body.get("error") or f"http_{response.status_code}"
 
@@ -230,10 +312,10 @@ def summarise(answer):
         "lookup": "ok",
         "ip": answer["ip"],
         "verdict": answer["verdict"],
-        "score": answer["score"],
-        "reasons": answer["reasons"],
+        "score": answer.get("score"),
+        "reasons": answer.get("reasons") or [],
         "earlier_reasons": answer.get("earlier_reasons") or [],
-        "valid_until": answer["valid_until"],
+        "valid_until": answer.get("valid_until"),
         "first_seen": answer.get("first_seen"),
         "last_seen": answer.get("last_seen"),
         "shared_exit": answer.get("shared_exit"),

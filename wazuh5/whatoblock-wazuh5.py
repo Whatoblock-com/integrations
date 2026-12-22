@@ -30,7 +30,7 @@ from pathlib import Path
 import requests
 import yaml
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 API_URL = "https://api.whatoblock.com"
 INDEXER_URL = "https://localhost:9200"
 CM = "/_plugins/_content_manager"
@@ -51,6 +51,7 @@ EVENT_INDICES = [
 ]
 INTEGRATION = "whatoblock"
 DECODER = "decoder/whatoblock/0"
+DECODER_FILE = "decoder_whatoblock_0.yml"
 LEVELS = ["informational", "low", "medium", "high", "critical"]
 
 # The smallest plan's addresses per request. Larger plans can raise it with --batch-size.
@@ -59,6 +60,9 @@ CACHE_SECONDS = 3600
 KNOWN_SERVICE_SECONDS = 86400
 PENDING_SECONDS = 86400
 MAX_RETRY_AFTER = 60
+# The API takes about one request a second per account: batches are sent no closer than this.
+REQUEST_INTERVAL = 1.1
+ATTEMPTS = 3
 # Findings carry the time of their event and are written a minute or two after it, so each run
 # reads back this far before the end of the last one.
 OVERLAP_SECONDS = 600
@@ -96,7 +100,7 @@ def main(argv=None):
     install.add_argument(
         "--content",
         default=str(Path(__file__).resolve().parent / "content"),
-        help="directory with integration.yml, decoder.yml and rules/ (default: %(default)s)",
+        help="directory with integration.yml, decoders/ and rules/ (default: %(default)s)",
     )
 
     enrich = commands.add_parser("enrich", help="write the verdicts of recent finding addresses")
@@ -105,11 +109,16 @@ def main(argv=None):
     rules = commands.add_parser("rules", help="keep lists of recent finding addresses in rules")
     rules.add_argument("--file", help="also look up the addresses in this file, one per line")
 
-    for command in (install, enrich, rules):
+    uninstall = commands.add_parser(
+        "uninstall", help="remove the detector and the integration from the custom space"
+    )
+
+    for command in (install, enrich, rules, uninstall):
         command.add_argument("--indexer", default=INDEXER_URL, help="Wazuh indexer URL")
         command.add_argument("--ca-file", help="certificate authority of the indexer certificate")
     for command in (enrich, rules):
         command.add_argument("--api-key-file", default="/etc/whatoblock/api-key")
+        command.add_argument("--api-url", default=API_URL, help="default: %(default)s")
         command.add_argument(
             "--state", help="state file (default: /var/lib/whatoblock-wazuh5/COMMAND.json)"
         )
@@ -140,6 +149,8 @@ def main(argv=None):
     try:
         if args.command == "install":
             return install_content(indexer, Path(args.content))
+        if args.command == "uninstall":
+            return uninstall_content(indexer)
         return run(args, indexer)
     except (IndexerError, requests.RequestException) as e:
         print(f"Wazuh indexer: {e}", file=sys.stderr)
@@ -186,7 +197,9 @@ def run(args, indexer):
     if state["quota_until"] > now:
         answers, unchecked = {}, dict.fromkeys(due, "quota_exhausted")
     else:
-        answers, unchecked, quota_until = lookup(due, api_key, args.batch_size, now)
+        answers, unchecked, quota_until = lookup(
+            due, api_key, args.batch_size, now, args.api_url.rstrip("/")
+        )
         state["quota_until"] = quota_until
     newly_unchecked = [address for address in unchecked if address not in pending]
     for address, answer in answers.items():
@@ -298,7 +311,7 @@ def keep_until(entry):
     return until
 
 
-def lookup(addresses, api_key, batch_size, now):
+def lookup(addresses, api_key, batch_size, now, url=API_URL):
     """Answers by the address as sent, the addresses not checked with the reason, and the time
     until which the allowance is used up (0 when it is not).
 
@@ -313,46 +326,82 @@ def lookup(addresses, api_key, batch_size, now):
             "Accept": "application/json",
         }
     )
+    pacer = Pacer()
     for start in range(0, len(addresses), batch_size):
+        batch = addresses[start : start + batch_size]
         try:
-            body = post_batch(session, addresses[start : start + batch_size])
+            body = post_batch(session, url, batch, pacer)
+            found = {}
+            for entry in body["results"]:
+                sent = entry.get("input") or entry["ip"]
+                found[sent] = entry if entry.get("verdict") else entry.get("error", "bad_response")
+            for entry in body.get("errors") or []:
+                found[entry["input"]] = entry["error"]
         except ApiError as e:
             print(f"lookup failed: {e}", file=sys.stderr)
             unchecked.update(dict.fromkeys(addresses[start:], e.code))
             if e.code == "quota_exhausted" and e.retry_after:
                 quota_until = now + e.retry_after
             break
-        for entry in body["results"]:
-            sent = entry.get("input", entry["ip"])
-            if entry.get("verdict"):
-                answers[sent] = entry
+        except (KeyError, TypeError, AttributeError):
+            print("lookup failed: bad_response: unexpected answer", file=sys.stderr)
+            unchecked.update(dict.fromkeys(addresses[start:], "bad_response"))
+            break
+        for address in batch:
+            entry = found.get(address, "bad_response")
+            if isinstance(entry, dict):
+                answers[address] = entry
             else:
-                unchecked[sent] = entry.get("error", "unknown")
-        for entry in body["errors"]:
-            unchecked[entry["input"]] = entry["error"]
+                unchecked[address] = entry
         if "quota_exhausted" in unchecked.values():
             unchecked.update(dict.fromkeys(addresses[start + batch_size :], "quota_exhausted"))
             break
     return answers, unchecked, quota_until
 
 
-def post_batch(session, ips):
-    # The retry carries the same key, so a batch answered but lost on the way counts once.
+class Pacer:
+    """Keeps requests REQUEST_INTERVAL apart."""
+
+    def __init__(self):
+        self.last = None
+
+    def wait(self):
+        if self.last is not None:
+            delay = self.last + REQUEST_INTERVAL - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+        self.last = time.monotonic()
+
+
+def post_batch(session, url, ips, pacer):
+    # A retry carries the same key, so a batch answered but lost on the way counts once.
     headers = {"Idempotency-Key": uuid.uuid4().hex}
-    for attempt in range(2):
+    for attempt in range(ATTEMPTS):
+        last = attempt == ATTEMPTS - 1
+        pacer.wait()
         try:
-            response = session.post(
-                f"{API_URL}/v1/ip", json={"ips": ips}, headers=headers, timeout=60
-            )
-        except (requests.ConnectionError, requests.Timeout) as e:
-            if attempt == 0:
+            response = session.post(f"{url}/v1/ip", json={"ips": ips}, headers=headers, timeout=60)
+        except requests.Timeout as e:
+            if not last:
+                continue
+            raise ApiError("timeout", str(e)) from e
+        except requests.ConnectionError as e:
+            if not last:
                 continue
             raise ApiError("connection_failed", str(e)) from e
         if response.status_code == 200:
-            return response.json()
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            if not isinstance(body, dict) or not isinstance(body.get("results"), list):
+                raise ApiError("bad_response", "the answer is not the expected JSON")
+            return body
         try:
             body = response.json()
         except ValueError:
+            body = None
+        if not isinstance(body, dict):
             body = {}
         code = body.get("code") or body.get("error") or f"http_{response.status_code}"
         try:
@@ -360,10 +409,11 @@ def post_batch(session, ips):
         except (KeyError, ValueError):
             wait = None
         retryable = (response.status_code == 429 and code == "rate_limited") or (
-            response.status_code == 503
+            response.status_code in (502, 503, 504)
         )
-        if attempt == 0 and retryable and wait is not None and wait <= MAX_RETRY_AFTER:
-            time.sleep(wait)
+        if not last and retryable and (wait or 1) <= MAX_RETRY_AFTER:
+            time.sleep(wait or 1)
+            pacer.last = None  # Retry-After is the wait the API asks for
             continue
         raise ApiError(code, body.get("message", ""), wait)
 
@@ -531,7 +581,7 @@ def install_content(indexer, content):
         ]
     ours = {integration_id}
 
-    resource = yaml.safe_load((content / "decoder.yml").read_text())
+    resource = yaml.safe_load((content / "decoders" / DECODER_FILE).read_text())
     decoder = find_one(indexer, "decoders", "draft", {"document.name": DECODER})
     decoder_id = put(indexer, "decoders", decoder, integration_id, resource)
     ours.add(decoder_id)
@@ -550,20 +600,7 @@ def install_content(indexer, content):
             f"{DECODER} one of its children, or install into a deployment without custom decoders"
         )
     if policy["root_decoder"] != decoder_id:
-        resource = {
-            key: policy[key] for key in ("metadata", "integrations", "filters", "enrichments")
-        }
-        resource.update(
-            root_decoder=decoder_id,
-            enabled=True,
-            index_unclassified_events=policy["index_unclassified_events"],
-            index_discarded_events=policy["index_discarded_events"],
-        )
-        resource["metadata"] = {
-            key: resource["metadata"].get(key) or ("" if key != "references" else [])
-            for key in ("title", "author", "description", "documentation", "references")
-        }
-        indexer.request("PUT", f"{CM}/policy/draft", {"resource": resource})
+        set_root_decoder(indexer, policy, decoder_id)
         ours.add(policy["id"])
 
     promote(indexer, ours)
@@ -572,6 +609,50 @@ def install_content(indexer, content):
         json.dumps({"integration": integration_id, "decoder": decoder_id, "detector": detector_id})
     )
     return 0
+
+
+def uninstall_content(indexer):
+    """Delete the detector, then the rules, the decoder and the integration, and promote that."""
+    found = indexer.request(
+        "POST", f"{DETECTORS}/_search", {"size": 100, "query": {"match_all": {}}}
+    )
+    detectors = [
+        hit["_id"] for hit in found["hits"]["hits"] if hit["_source"]["name"] == INTEGRATION
+    ]
+    for detector_id in detectors:
+        indexer.request("DELETE", f"{DETECTORS}/{detector_id}")
+    integration = find_one(
+        indexer, "integrations", "draft", {"document.metadata.title": INTEGRATION}
+    )
+    removed = []
+    if integration:
+        policy = find_one(indexer, "policies", "draft", {})
+        if policy["root_decoder"] in integration["decoders"]:
+            set_root_decoder(indexer, policy, "")
+        for kind in ("rules", "decoders"):
+            for resource_id in list(integration[kind]):
+                indexer.request("DELETE", f"{CM}/{kind}/{resource_id}")
+                removed.append(resource_id)
+        indexer.request("DELETE", f"{CM}/integrations/{integration['id']}")
+        removed.append(integration["id"])
+        promote(indexer, {*removed, policy["id"]}, removed)
+    print(json.dumps({"detectors_deleted": detectors, "resources_deleted": len(removed)}))
+    return 0
+
+
+def set_root_decoder(indexer, policy, decoder_id):
+    resource = {key: policy[key] for key in ("metadata", "integrations", "filters", "enrichments")}
+    resource.update(
+        root_decoder=decoder_id,
+        enabled=True,
+        index_unclassified_events=policy["index_unclassified_events"],
+        index_discarded_events=policy["index_discarded_events"],
+    )
+    resource["metadata"] = {
+        key: resource["metadata"].get(key) or ("" if key != "references" else [])
+        for key in ("title", "author", "description", "documentation", "references")
+    }
+    indexer.request("PUT", f"{CM}/policy/draft", {"resource": resource})
 
 
 def put(indexer, kind, current, integration_id, resource):
@@ -613,9 +694,12 @@ def promote(indexer, ids, removed=()):
     for space in ("draft", "test"):
         for _ in range(10):
             preview = indexer.request("GET", f"{CM}/promote?space={space}")["changes"]
-            # A rule deleted a moment ago is missing from the preview until the index refreshes.
+            # Something deleted a moment ago is missing from the preview until the index refreshes.
             listed = {
-                change["id"] for change in preview["rules"] if change["operation"] == "remove"
+                change["id"]
+                for entries in preview.values()
+                for change in entries
+                if change["operation"] == "remove"
             }
             if space == "test" or listed >= set(removed):
                 break

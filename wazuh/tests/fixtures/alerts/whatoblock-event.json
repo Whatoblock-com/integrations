@@ -3,7 +3,7 @@
  "rule": {
   "level": 12,
   "description": "whatoblock: 222.140.182.96 is malicious (c2_server,malicious_behaviour,scanning), seen in rule 5760",
-  "id": "100901",
+  "id": "101301",
   "firedtimes": 1,
   "mail": true,
   "groups": [

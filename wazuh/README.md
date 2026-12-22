@@ -15,7 +15,7 @@ alert levels by verdict. There are two ways to do it. Use one of them, not both.
 
 ## Requirements
 
-- A Wazuh manager 4.14. Tested with Wazuh 4.14.11 (wazuh-docker, single node) in December 2026.
+- A Wazuh manager 4.14. Tested with Wazuh 4.14.12 and 4.14.11 (wazuh-docker, single node) in December 2026.
 - Wazuh 4.x only. Wazuh 5.0 removed integratord, the rules XML and CDB lists, and the manager refuses to start with
   an `<integration>` block (see the
   [Wazuh 5.0.0 release notes](https://github.com/wazuh/wazuh/releases/tag/v5.0.0)). For Wazuh 5 use
@@ -44,7 +44,7 @@ install -m 660 -o wazuh -g wazuh rules/whatoblock_rules.xml /var/ossec/etc/rules
 ```
 
 Add the `<integration>` block of `ossec-integration.xml` to `/var/ossec/etc/ossec.conf`, then restart the
-manager with `systemctl restart wazuh-manager`.
+manager with `systemctl restart wazuh-manager`. With wazuh-docker, see [wazuh-docker](#wazuh-docker).
 
 ```xml
 <integration>
@@ -68,12 +68,13 @@ manager with `systemctl restart wazuh-manager`.
 
 | Rule | Level | When |
 |---|---|---|
-| 100901 | 12 | malicious |
-| 100902 | 6 | suspicious, while its `valid_until` lies ahead |
-| 100903 | 3 | suspicious after its `valid_until` has passed, which only an answer from the cache can be |
-| 100904 | 2 | known_service, likely noise |
-| 100905 | 2 | not_seen, which is no proof that the address is clean |
-| 100906 | 3 | the lookup failed, the address was not checked |
+| 101300 | 0 | every lookup result, parent of the rules below |
+| 101301 | 12 | malicious |
+| 101302 | 6 | suspicious, while its `valid_until` lies ahead |
+| 101303 | 3 | suspicious after its `valid_until` has passed, which only an answer from the cache can be |
+| 101304 | 2 | known_service, likely noise |
+| 101305 | 2 | not_seen, which is no proof that the address is clean |
+| 101306 | 3 | the lookup failed, the address was not checked |
 
 Levels below 3, the default `log_alert_level`, are not stored as alerts. The original alert stays as it
 was. The new alert carries the result under `data.whatoblock`: `lookup` (ok or failed), `ip`, `verdict`,
@@ -81,8 +82,29 @@ was. The new alert carries the result under `data.whatoblock`: `lookup` (ok or f
 `country`, `asn`, `as_name`, `usage`, `tags`, `evidence_url`, `cached`, `error` for a failure, and
 `source` with the id, rule and description of the alert that was looked up.
 
-Private and reserved addresses are not looked up. Alerts without an address in the chosen fields are
-skipped.
+Private and reserved addresses are not looked up. An IPv4 address written as IPv6 (`::ffff:192.0.2.1`)
+is looked up as IPv4. Alerts without an address in the chosen fields are skipped.
+
+### When a lookup fails
+
+The alert of rule 101306 names the reason in `data.whatoblock.error`:
+
+| Error | Cause | Lookups paused for |
+|---|---|---|
+| `unauthorized`, `forbidden` | The key is wrong, or the account cannot use the API | 60 seconds |
+| `quota_exhausted` | The allowance is used up | until it resets (the `Retry-After` of the answer) |
+| `rate_limited` | Too many requests, and the `Retry-After` is longer than 3 seconds | 10 seconds, or the `Retry-After` |
+| `unavailable`, `http_5xx` | The API is briefly unavailable | 30 seconds, or the `Retry-After` |
+| `timeout`, `connection_failed` | No answer in time, or no connection | 30 seconds |
+| `bad_response` | The answer is not the JSON the API sends | 30 seconds |
+| `no_api_key` | The key file is missing, empty or not readable by the wazuh group | not paused |
+| `invalid_ip` and other refusals | The API refused this address only | not paused |
+
+integratord runs one integration at a time and waits for it, so a slow lookup holds back every alert
+behind it. Each run ends within 20 seconds: the request timeout is the `<timeout>` of the integration
+(10 seconds by default), a failed connection or a timeout is tried once more, and a `Retry-After` of up
+to 3 seconds is waited for once. During a pause, alerts are sent as not checked at once, without a
+call to the API, so an outage or a used up allowance does not hold back the queue.
 
 ## CDB list
 
@@ -90,10 +112,12 @@ Install the builder and the rules:
 
 ```sh
 install -m 750 -o root -g root cdb/whatoblock-cdb.py /usr/local/sbin/whatoblock-cdb
-install -m 660 -o wazuh -g wazuh rules/whatoblock_rules.xml /var/ossec/etc/rules/
+install -m 660 -o wazuh -g wazuh rules/whatoblock_cdb_rules.xml /var/ossec/etc/rules/
 ```
 
-Declare the list in the `<ruleset>` block of `/var/ossec/etc/ossec.conf`:
+`whatoblock_cdb_rules.xml` needs the list: without it analysisd ignores its rules and logs warning 7616
+for each of them at every start. Declare the list in the `<ruleset>` block of
+`/var/ossec/etc/ossec.conf`:
 
 ```xml
 <list>etc/lists/whatoblock</list>
@@ -107,17 +131,20 @@ systemctl restart wazuh-manager
 ```
 
 Then run it every hour with `--reload`, for example from `/etc/cron.d/whatoblock-cdb`, mode 600 because it
-holds the Wazuh API password:
+holds the Wazuh API password. The Wazuh API user needs a role with `manager:read` and `manager:restart`
+on `*:*:*`.
 
-```
+```text
 WAZUH_API_USER=whatoblock-cdb
 WAZUH_API_PASSWORD=api-user-password
 20 * * * * root /usr/local/sbin/whatoblock-cdb --reload
 ```
 
 Each run reads the alerts written to `/var/ossec/logs/alerts/alerts.json` since the last run, looks up the
-public addresses in `data.srcip` that were not looked up in the last hour, in batches of 50, and rewrites
-the list when it changed. With `--reload` it then asks analysisd to reload the ruleset through the Wazuh
+public addresses in `data.srcip` that were not looked up in the last hour, in batches of 50 sent at least
+1,1 seconds apart, and rewrites the list when it changed. After midnight it reads the rest of the
+previous day from `logs/alerts/<year>/<month>/ossec-alerts-<day>.json` or its `.gz`, so no alert is
+missed when the manager starts a new file. The first run reads the whole of today's file. With `--reload` it then asks analysisd to reload the ruleset through the Wazuh
 server API (`PUT /manager/analysisd/reload`). Answers are kept in `/var/ossec/var/whatoblock-cdb.json`.
 
 | Option | Default | Meaning |
@@ -125,18 +152,19 @@ server API (`PUT /manager/analysisd/reload`). Answers are kept in `/var/ossec/va
 | `--field FIELD` | `data.srcip` | Address field of the alerts, repeat for more |
 | `--file PATH` | | Also look up the addresses in this file, one per line |
 | `--batch-size N` | `50` | Addresses per request, up to your plan's addresses per request |
+| `--api-url URL` | `https://api.whatoblock.com` | The API address |
 | `--reload` | off | Reload the ruleset when the list changed. Needs `WAZUH_API_USER` and `WAZUH_API_PASSWORD`. `WAZUH_API_URL` defaults to `https://localhost:55000`, `WAZUH_API_CA` names the authority of the API certificate when it is not the self signed one |
 | `--alerts`, `--list`, `--state`, `--api-key-file` | Wazuh paths | Where the files are |
 
-### What each verdict becomes
+### What each verdict becomes in the list
 
 The list holds one line per address, `address:verdict`. IPv6 keys are quoted.
 
 | Verdict | In the list | Rule |
 |---|---|---|
-| malicious | Until its `valid_until` | 100910, level 12 |
-| suspicious | While its `valid_until` lies ahead | 100911, level 7 |
-| known_service | For a day after the lookup | 100912, level 2, which quiets failed logins, web and attack alerts. Never applied to a successful login |
+| malicious | Until its `valid_until` | 101310, level 12 |
+| suspicious | While its `valid_until` lies ahead | 101311, level 7 |
+| known_service | For a day after the lookup | 101312, level 2, which quiets failed logins, web and attack alerts. Never applied to a successful login |
 | not_seen | Not listed | none |
 | not checked | The earlier line stays, the next run tries again | none |
 
@@ -155,10 +183,13 @@ decoders.
   them.
 - A list rule takes the place of the rule it matched, so the alert keeps the level and groups of the list
   rule only.
-- integratord runs one integration at a time and waits for it. A `Retry-After` of up to 60 seconds after
-  a rate limit delays the alerts behind it.
+- integratord runs one integration at a time and waits for it, up to 20 seconds per alert, see
+  [When a lookup fails](#when-a-lookup-fails).
 - When the allowance is used up, the integration stops calling the API until it resets and sends a
-  "not checked" event (rule 100906) for each alert meanwhile.
+  "not checked" event (rule 101306) for each alert meanwhile.
+- Every alert of the chosen groups with a new public address costs a lookup. integratord sends them one
+  at a time, a few a second at most, and the API answers about one a second: a burst of alerts from
+  many addresses is looked up over the following minutes.
 - Integrations run as the wazuh user, which cannot write to `/var/ossec/var`. The answer cache is
   `/var/ossec/tmp/whatoblock-cache.db`, which the manager empties when it restarts.
 - Numbers in the event, such as the score, are strings in the alert.
@@ -175,9 +206,61 @@ decoders.
 - To see which rule an event matches, paste its JSON part from the debug log into
   `/var/ossec/bin/wazuh-logtest`.
 - `whatoblock-cdb` prints a JSON summary. Exit status 2 means some addresses were not checked (the
-  summary lists the reasons), 1 that the ruleset reload failed. A failed reload is tried again on the
-  next run.
+  summary lists the reasons), 1 that the ruleset reload failed, 3 that another run was still going. A
+  failed reload is tried again on the next run, and the addresses not checked too.
 - `413 batch_too_large`: `--batch-size` is above your plan's addresses per request.
+
+## wazuh-docker
+
+The manager container writes `/var/ossec/etc/ossec.conf` again from
+`config/wazuh_cluster/wazuh_manager.conf` of the deployment each time it starts. Put the `<integration>`
+block, or the `<list>` line of the CDB way, into that file, then run `docker compose up -d` again. The
+rules, the key, `/var/ossec/integrations`, `/var/ossec/logs` and the lists are kept in volumes, but
+`/usr/local/sbin`, `/var/ossec/var` and `/var/ossec/tmp` are not. Install the builder into
+`/var/ossec/integrations/whatoblock-cdb` instead, keep its state in `/var/ossec/logs`, and run it from
+the cron of the host, with the API password in the root only file `/etc/whatoblock/wazuh-api-password`
+(`single-node-wazuh.manager-1` is the manager container of the single node deployment):
+
+```text
+20 * * * * root docker exec -e WAZUH_API_USER=whatoblock-cdb -e WAZUH_API_PASSWORD="$(cat /etc/whatoblock/wazuh-api-password)" single-node-wazuh.manager-1 /var/ossec/integrations/whatoblock-cdb --state /var/ossec/logs/whatoblock-cdb.json --reload
+```
+
+The answer cache of `custom-whatoblock` starts empty each time the container is created again.
+
+## Upgrade from 1.0.0
+
+Install the files again with the commands above, on every node, and restart the manager so analysisd
+loads the new rules. Nothing changes in `ossec.conf`, and the cache and the state of the builder are
+kept.
+
+The rule ids moved from 100900 to 100912 to 101300 to 101312, as 100900 to 100916 are taken by other
+integrations of the Wazuh community repository. Change any local rule, filter or dashboard that names
+the old ids.
+
+The list rules moved to their own file, `whatoblock_cdb_rules.xml`, so that the custom integration
+way no longer logs warning 7616 at each start. With the CDB list, install that file too.
+
+## Uninstall
+
+1. Remove the `<integration>` block, or the `<list>etc/lists/whatoblock</list>` line, from `ossec.conf`
+   and restart the manager.
+2. Remove the files and the cron line:
+
+   ```sh
+   rm -f /var/ossec/integrations/custom-whatoblock /var/ossec/integrations/custom-whatoblock.py \
+     /var/ossec/etc/rules/whatoblock_rules.xml /var/ossec/etc/rules/whatoblock_cdb_rules.xml \
+     /var/ossec/etc/whatoblock.key \
+     /var/ossec/tmp/whatoblock-cache.db /usr/local/sbin/whatoblock-cdb /etc/cron.d/whatoblock-cdb \
+     /var/ossec/etc/lists/whatoblock /var/ossec/etc/lists/whatoblock.cdb \
+     /var/ossec/var/whatoblock-cdb.json /var/ossec/var/whatoblock-cdb.json.lock
+   ```
+
+3. Restart the manager again, then delete the Wazuh API user `whatoblock-cdb` and its role, and the
+   whatoblock API key in your account.
+
+With wazuh-docker, remove the block or the line from `wazuh_manager.conf`, the files from the volumes
+(`/var/ossec/integrations/whatoblock-cdb` and `/var/ossec/logs/whatoblock-cdb.json*` included) and the
+cron line from the host.
 
 ## Development
 
@@ -186,7 +269,7 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements-test.txt
 .venv/bin/pytest
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
-xmllint --noout rules/whatoblock_rules.xml ossec-integration.xml
+xmllint --noout rules/*.xml ossec-integration.xml
 ```
 
 The tests run the scripts against sample alerts and answers recorded from the API on 17 December 2026,

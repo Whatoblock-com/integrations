@@ -14,6 +14,8 @@ again on the next run and keep the line they had.
 """
 
 import argparse
+import fcntl
+import gzip
 import ipaddress
 import json
 import os
@@ -26,7 +28,7 @@ from datetime import datetime
 import requests
 import urllib3
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 API_URL = "https://api.whatoblock.com"
 WAZUH_API_URL = "https://localhost:55000"
 # The smallest plan's addresses per request. Larger plans can raise it with --batch-size.
@@ -34,6 +36,11 @@ BATCH_SIZE = 50
 CACHE_SECONDS = 3600
 KNOWN_SERVICE_SECONDS = 86400
 MAX_RETRY_AFTER = 60
+# The API takes about one request a second per account: batches are sent no closer than this.
+REQUEST_INTERVAL = 1.1
+ATTEMPTS = 3
+# Wazuh names the dated alerts files with English month abbreviations whatever the locale.
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
 class ApiError(Exception):
@@ -60,6 +67,7 @@ def main(argv=None):
     parser.add_argument("--list", default="/var/ossec/etc/lists/whatoblock")
     parser.add_argument("--state", default="/var/ossec/var/whatoblock-cdb.json")
     parser.add_argument("--api-key-file", default="/var/ossec/etc/whatoblock.key")
+    parser.add_argument("--api-url", default=API_URL, help="default: %(default)s")
     parser.add_argument(
         "--batch-size",
         type=int,
@@ -78,6 +86,13 @@ def main(argv=None):
     ):
         parser.error("--reload needs WAZUH_API_USER and WAZUH_API_PASSWORD")
 
+    # Two runs at once would read the same alerts and overwrite each other's state.
+    lock = open(f"{args.state}.lock", "a")  # noqa: SIM115 (held until the process ends)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("another whatoblock-cdb run is in progress", file=sys.stderr)
+        return 3
     now = time.time()
     with open(args.api_key_file) as f:
         api_key = f.read().strip()
@@ -96,7 +111,7 @@ def main(argv=None):
         if is_global(address) and not checked_lately(known.get(address), now)
     ]
 
-    answers, unchecked = lookup(due, api_key, args.batch_size)
+    answers, unchecked = lookup(due, api_key, args.batch_size, args.api_url.rstrip("/"))
     for address, answer in answers.items():
         known[address] = {
             "verdict": answer["verdict"],
@@ -157,35 +172,98 @@ def save_state(path, state):
 def addresses_from_alerts(path, position, fields):
     """The addresses in `fields` of the alerts written after `position`, and the new position.
 
-    Starts from the beginning of the file when it was rotated since the last run.
+    Wazuh keeps alerts.json as a hard link to the file of the day,
+    alerts/<year>/<Mon>/ossec-alerts-<day>.json, and starts a new one at midnight, compressing
+    the old one to .json.gz. When the file changed since the last run, the rest of the old day is
+    read from its dated file, then the new file from the start.
     """
     stat = os.stat(path)
+    dated = dated_file(path, stat.st_ino)
     offset = position.get("offset", 0)
-    if position.get("inode") != stat.st_ino or stat.st_size < offset:
-        offset = 0
     addresses = []
+    new_file = position.get("inode") != stat.st_ino or (
+        position.get("dated") and dated and position["dated"] != dated
+    )
+    if new_file or stat.st_size < offset:
+        if new_file and position.get("dated"):
+            addresses += read_rest_of_day(position["dated"], offset, fields)
+        offset = 0
     with open(path, "rb") as f:
         f.seek(offset)
-        for line in f:
-            if not line.endswith(b"\n"):
-                break  # still being written, read it next time
-            offset += len(line)
-            try:
-                alert = json.loads(line)
-            except ValueError:
-                continue
-            for field in fields:
-                value = alert
-                for part in field.split("."):
-                    value = value.get(part) if isinstance(value, dict) else None
-                if isinstance(value, str):
-                    addresses.append(value)
-    return addresses, {"inode": stat.st_ino, "offset": offset}
+        offset += read_lines(f, fields, addresses)
+    return addresses, {"inode": stat.st_ino, "offset": offset, "dated": dated}
+
+
+def read_lines(f, fields, addresses):
+    """Append the addresses of the complete lines of `f` to `addresses`. The bytes read."""
+    read = 0
+    for line in f:
+        if not line.endswith(b"\n"):
+            break  # still being written, read it next time
+        read += len(line)
+        try:
+            alert = json.loads(line)
+        except ValueError:
+            continue
+        for field in fields:
+            value = alert
+            for part in field.split("."):
+                value = value.get(part) if isinstance(value, dict) else None
+            if isinstance(value, str):
+                addresses.append(value)
+    return read
+
+
+def read_rest_of_day(dated, offset, fields):
+    addresses = []
+    for name, opener in ((dated, open), (f"{dated}.gz", gzip.open)):
+        try:
+            with opener(name, "rb") as f:
+                f.seek(offset)
+                read_lines(f, fields, addresses)
+            return addresses
+        except FileNotFoundError:
+            continue
+        except (OSError, EOFError) as e:
+            print(f"could not read the rest of {name}: {e}", file=sys.stderr)
+            return addresses
+    print(
+        f"{dated} is gone, alerts written after the last run that day were not read",
+        file=sys.stderr,
+    )
+    return addresses
+
+
+def dated_file(path, inode):
+    """The dated name of the alerts file, found by its inode, or None."""
+    base = os.path.dirname(os.path.abspath(path))
+    for days_back in (0, 1):
+        day = time.localtime(time.time() - days_back * 86400)
+        name = os.path.join(
+            base,
+            str(day.tm_year),
+            MONTHS[day.tm_mon - 1],
+            f"ossec-alerts-{day.tm_mday:02d}.json",
+        )
+        try:
+            if os.stat(name).st_ino == inode:
+                return name
+        except OSError:
+            continue
+    return None
+
+
+def canonical(address):
+    """The address to send: ::ffff:192.0.2.1, as dual stack services log it, is 192.0.2.1."""
+    ip = ipaddress.ip_address(address)
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return str(ip)
 
 
 def is_global(address):
     try:
-        return ipaddress.ip_address(address).is_global
+        return ipaddress.ip_address(canonical(address)).is_global
     except ValueError:
         return False
 
@@ -246,12 +324,18 @@ def write_list(path, content):
     return True
 
 
-def lookup(addresses, api_key, batch_size):
-    """Answers by the address as sent, and the addresses not checked with the reason.
+def lookup(addresses, api_key, batch_size, url=API_URL):
+    """Answers by the address as written in the alerts, and the addresses not checked with the
+    reason.
 
     After a request fails, the remaining batches are not sent.
     """
     answers, unchecked = {}, {}
+    # The same address can be written more than one way: answer each spelling.
+    spellings = {}
+    for address in addresses:
+        spellings.setdefault(canonical(address), []).append(address)
+    addresses = list(spellings)
     session = requests.Session()
     session.headers.update(
         {
@@ -260,41 +344,82 @@ def lookup(addresses, api_key, batch_size):
             "Accept": "application/json",
         }
     )
+    pacer = Pacer()
     for start in range(0, len(addresses), batch_size):
+        batch = addresses[start : start + batch_size]
         try:
-            body = post_batch(session, addresses[start : start + batch_size])
+            body = post_batch(session, url, batch, pacer)
+            found = {}
+            for entry in body["results"]:
+                sent = entry.get("input") or entry["ip"]
+                found[sent] = entry if entry.get("verdict") else entry.get("error", "bad_response")
+            for entry in body.get("errors") or []:
+                found[entry["input"]] = entry["error"]
         except ApiError as e:
             print(f"lookup failed: {e}", file=sys.stderr)
-            unchecked.update(dict.fromkeys(addresses[start:], e.code))
+            for address in addresses[start:]:
+                unchecked.update(dict.fromkeys(spellings[address], e.code))
             break
-        for entry in body["results"]:
-            sent = entry.get("input", entry["ip"])
-            if entry.get("verdict"):
-                answers[sent] = entry
-            else:
-                unchecked[sent] = entry.get("error", "unknown")
-        for entry in body["errors"]:
-            unchecked[entry["input"]] = entry["error"]
+        except (KeyError, TypeError, AttributeError):
+            print("lookup failed: bad_response: unexpected answer", file=sys.stderr)
+            for address in addresses[start:]:
+                unchecked.update(dict.fromkeys(spellings[address], "bad_response"))
+            break
+        for address in batch:
+            entry = found.get(address, "bad_response")
+            target = answers if isinstance(entry, dict) else unchecked
+            target.update(dict.fromkeys(spellings[address], entry))
+        if "quota_exhausted" in found.values():
+            # The allowance ran out partway: the next batches would be refused as a whole.
+            for address in addresses[start + batch_size :]:
+                unchecked.update(dict.fromkeys(spellings[address], "quota_exhausted"))
+            break
     return answers, unchecked
 
 
-def post_batch(session, ips):
-    # The retry carries the same key, so a batch answered but lost on the way counts once.
+class Pacer:
+    """Keeps requests REQUEST_INTERVAL apart."""
+
+    def __init__(self):
+        self.last = None
+
+    def wait(self):
+        if self.last is not None:
+            delay = self.last + REQUEST_INTERVAL - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+        self.last = time.monotonic()
+
+
+def post_batch(session, url, ips, pacer):
+    # A retry carries the same key, so a batch answered but lost on the way counts once.
     headers = {"Idempotency-Key": uuid.uuid4().hex}
-    for attempt in range(2):
+    for attempt in range(ATTEMPTS):
+        last = attempt == ATTEMPTS - 1
+        pacer.wait()
         try:
-            response = session.post(
-                f"{API_URL}/v1/ip", json={"ips": ips}, headers=headers, timeout=60
-            )
-        except (requests.ConnectionError, requests.Timeout) as e:
-            if attempt == 0:
+            response = session.post(f"{url}/v1/ip", json={"ips": ips}, headers=headers, timeout=60)
+        except requests.Timeout as e:
+            if not last:
+                continue
+            raise ApiError("timeout", str(e)) from e
+        except requests.ConnectionError as e:
+            if not last:
                 continue
             raise ApiError("connection_failed", str(e)) from e
         if response.status_code == 200:
-            return response.json()
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            if not isinstance(body, dict) or not isinstance(body.get("results"), list):
+                raise ApiError("bad_response", "the answer is not the expected JSON")
+            return body
         try:
             body = response.json()
         except ValueError:
+            body = None
+        if not isinstance(body, dict):
             body = {}
         code = body.get("code") or body.get("error") or f"http_{response.status_code}"
         try:
@@ -302,10 +427,11 @@ def post_batch(session, ips):
         except (KeyError, ValueError):
             wait = None
         retryable = (response.status_code == 429 and code == "rate_limited") or (
-            response.status_code == 503
+            response.status_code in (502, 503, 504)
         )
-        if attempt == 0 and retryable and wait is not None and wait <= MAX_RETRY_AFTER:
-            time.sleep(wait)
+        if not last and retryable and (wait or 1) <= MAX_RETRY_AFTER:
+            time.sleep(wait or 1)
+            pacer.last = None  # Retry-After is the wait the API asks for
             continue
         raise ApiError(code, body.get("message", ""))
 

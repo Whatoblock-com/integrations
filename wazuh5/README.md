@@ -24,8 +24,8 @@ Use one of `enrich` and `rules`, not both.
 
 ## Requirements
 
-- Wazuh 5.0. Tested with Wazuh 5.0.0 (wazuh-docker, single node) and a Wazuh 5.0.0 agent in December 2026,
-  with both timers running under systemd 257 and Python 3.13 on Debian 13.
+- Wazuh 5.0. Tested with Wazuh 5.0.0, the current release (wazuh-docker, single node), and a Wazuh 5.0.0
+  agent in December 2026, with both timers running under systemd 257 and Python 3.13 on Debian 13.
 - Python 3.9 or later with `requests` 2.28 or later and `PyYAML` 5.4 or later, on a host that reaches the
   Wazuh indexer on port 9200 and `api.whatoblock.com`. For `enrich` that host also runs a Wazuh 5 agent.
 - For `install` and `rules`: the indexer `admin` account, or another one allowed to write content through
@@ -51,12 +51,13 @@ Copy the authority of the indexer certificate to `/etc/whatoblock/indexer-ca.pem
 
 ### Load the integration
 
-Run `install` once from this directory, which holds `content/`, with the indexer `admin` account:
+Run `install` once from this directory, which holds `content/` (`integration.yml`,
+`decoders/decoder_whatoblock_0.yml` and `rules/`), with the indexer `admin` account:
 
 ```sh
 export WAZUH_INDEXER_USERNAME=admin
 read -rs WAZUH_INDEXER_PASSWORD && export WAZUH_INDEXER_PASSWORD
-./whatoblock-wazuh5.py install --indexer https://wazuh-indexer.example.org:9200 --ca-file /etc/whatoblock/indexer-ca.pem
+python3 whatoblock-wazuh5.py install --indexer https://wazuh-indexer.example.org:9200 --ca-file /etc/whatoblock/indexer-ca.pem
 ```
 
 It prints the ids it created, such as
@@ -76,7 +77,7 @@ decoder in that case.
 
 1. Create the read only account for the findings, for example in the dashboard's Dev Tools:
 
-   ```
+   ```text
    PUT _plugins/_security/api/roles/whatoblock_findings_read
    {"index_permissions": [{"index_patterns": ["wazuh-findings-v5-*"], "allowed_actions": ["read"]}]}
 
@@ -89,7 +90,7 @@ decoder in that case.
 
 2. Put its login in `/etc/whatoblock/wazuh5-enrich.env`, mode 600:
 
-   ```
+   ```text
    WAZUH_INDEXER_USERNAME=whatoblock
    WAZUH_INDEXER_PASSWORD=a-long-random-password
    ```
@@ -118,7 +119,10 @@ decoder in that case.
    ```
 
 Each run reads the findings stamped since ten minutes before the end of the last run, because findings
-carry the time of their event and are written a minute or two after it. It prints a summary such as
+carry the time of their event and are written a minute or two after it. Addresses go to the API in
+batches of 50, sent at least 1,1 seconds apart. A rate limit or a 502, 503 or 504 answer is tried
+twice more after its `Retry-After` (up to 60 seconds), and a batch that still fails leaves its
+addresses and the rest as not checked for the next run. It prints a summary such as
 `{"looked_up": 4, "verdicts": {"malicious": 1, "suspicious": 1, "known_service": 1, "not_seen": 1}, "not_checked": 0, "errors": []}`,
 which `journalctl -u whatoblock-wazuh5-enrich` shows. Answers are kept in
 `/var/lib/whatoblock-wazuh5/enrich.json`.
@@ -195,6 +199,7 @@ their findings go to the findings data stream of the event, next to the findings
 | `--field FIELD` | `source.ip` | Address field of the findings, repeat for more |
 | `--min-level LEVEL` | `low` | Look up the addresses of findings of this level and above |
 | `--batch-size N` | `50` | Addresses per request, up to your plan's addresses per request |
+| `--api-url URL` | `https://api.whatoblock.com` | The API address |
 | `--file PATH` | | `rules` only: also look up the addresses in this file, one per line |
 | `--output PATH` | `/var/log/whatoblock/verdicts.ndjson` | `enrich` only: where the lines go |
 | `--api-key-file`, `--state` | `/etc/whatoblock/api-key`, `/var/lib/whatoblock-wazuh5/COMMAND.json` | Where the files are |
@@ -221,6 +226,8 @@ their findings go to the findings data stream of the event, next to the findings
   disabled never get a finding.
 - When the allowance is used up, lookups stop until it resets and every new address is written as not
   checked meanwhile.
+- List rules stay in the custom space when the `rules` timer stops. A later `rules` run removes those
+  whose addresses are no longer listed, `uninstall` removes them all.
 
 ## Troubleshooting
 
@@ -235,6 +242,41 @@ their findings go to the findings data stream of the event, next to the findings
 - Exit status 2 means some addresses were not checked (the summary lists the errors), 1 that the indexer
   refused a request or could not be reached. A failed `rules` run is completed by the next one.
 - `413 batch_too_large`: `--batch-size` is above your plan's addresses per request.
+
+## Upgrade from 1.0.0
+
+Install the new `whatoblock-wazuh5.py` in place of the old one and run `install` again from the new
+directory, as above. It updates the decoder and the rules in place, keeps the ids, the detector
+settings and the state files, and promotes the changes. The decoder file moved to
+`content/decoders/decoder_whatoblock_0.yml`.
+
+## Uninstall
+
+1. Stop the timers and remove the units:
+
+   ```sh
+   systemctl disable --now whatoblock-wazuh5-enrich.timer whatoblock-wazuh5-rules.timer
+   rm -f /etc/systemd/system/whatoblock-wazuh5-* /etc/logrotate.d/whatoblock-wazuh5
+   systemctl daemon-reload
+   ```
+
+2. Remove the detector, the rules (the list rules of `rules` too), the decoder and the integration
+   from the Content Manager, with the account used for `install`:
+
+   ```sh
+   python3 whatoblock-wazuh5.py uninstall --indexer https://wazuh-indexer.example.org:9200 --ca-file /etc/whatoblock/indexer-ca.pem
+   ```
+
+   It clears the root decoder of the custom space when it is `decoder/whatoblock/0`, and promotes the
+   removal to test and custom. The manager drops the custom space at its next synchronization.
+
+3. Remove the `<localfile>` block from the agent, the files and the indexer account:
+
+   ```sh
+   rm -rf /usr/local/bin/whatoblock-wazuh5 /etc/whatoblock /var/lib/whatoblock-wazuh5 /var/log/whatoblock
+   ```
+
+   and `DELETE _plugins/_security/api/internalusers/whatoblock` with its role and role mapping.
 
 ## Tests
 
