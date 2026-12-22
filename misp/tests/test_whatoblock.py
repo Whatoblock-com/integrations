@@ -603,7 +603,7 @@ def test_bad_input_makes_no_request(request_body, message):
     [("error-unauthorized.json", 300), ("error-quota-exhausted.json", 900), ("error-rate-limited.json", 0)],
 )
 def test_refused_key_is_not_sent_again(fixture, hold):
-    # The API bans a client address after 20 refused keys in 5 minutes; an Enrich event job asks once per attribute.
+    # Repeated refused keys can block the client address; an Enrich event job asks once per attribute.
     first, get, _ = run(fixture, fixture)
     with patch.object(whatoblock.requests, "get", side_effect=[recorded("not-seen.json")]) as again:
         second = whatoblock.handler(query(value="193.0.14.129"))

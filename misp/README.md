@@ -212,8 +212,8 @@ they are.
 - Redirects are not followed, so the API key is only ever sent to `api.whatoblock.com`. An answer larger than
   1 MiB is refused.
 - Refused key: after `401 unauthorized` the module sends no request with that key for 5 minutes, and after
-  `429 quota_exhausted` until the reset, at most 15 minutes. It answers with the earlier error instead. The API bans a
-  client address for 15 minutes after 20 refused keys in 5 minutes, and the Enrich event job asks once per attribute.
+  `429 quota_exhausted` until the reset, at most 15 minutes. It answers with the earlier error instead. Repeated refused
+  keys can block the client address for a while, and the Enrich event job asks once per attribute.
   A new key is used at once. misp-modules keeps this in memory only, a restart clears it.
 - The API answers within 18 seconds even when it is busy. If `did not answer in time` shows up often, raise
   `Plugin.Enrichment_whatoblock_execution_timeout` to 20.

@@ -72,8 +72,8 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 TIMEOUT_ERROR = "whatoblock API did not answer in time"
 MALFORMED_ERROR = "whatoblock API sent a malformed answer"
 MAX_RETRY_AFTER = 60
-# After these answers the key is not sent again for a while (seconds): the API bans a client address for 15 minutes
-# after 20 refused keys in 5 minutes, and the Enrich event job asks once per attribute. quota_exhausted is held until
+# After these answers the key is not sent again for a while (seconds): repeated refused keys can block the client
+# address for a while, and the Enrich event job asks once per attribute. quota_exhausted is held until
 # its reset, at most 15 minutes, so a raised allowance is picked up soon.
 HOLD_SECONDS = {"unauthorized": 300, "quota_exhausted": 900}
 # sha256 of a key -> (time.monotonic() until which no request is sent, the error the API gave)
