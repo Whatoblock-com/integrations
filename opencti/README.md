@@ -33,6 +33,7 @@ line in `src/requirements.txt` to your platform version before you build.
    ```
 
    Keep the API key out of the compose file if you share it, for example with an `env_file`.
+   The image runs the connector as the unprivileged user `connector`.
 
 To run it without Docker:
 
@@ -64,6 +65,7 @@ Environment variables win over `config.yml`.
 | `CONNECTOR_MAX_TLP` | `connector.max_tlp` | `TLP:AMBER` | Observables marked above this TLP are never sent to the API |
 | `WHATOBLOCK_API_KEY` | `whatoblock.api_key` | | Your API key |
 | `WHATOBLOCK_SUSPICIOUS_INDICATORS` | `whatoblock.suspicious_indicators` | `false` | Also create indicators for suspicious answers |
+| `WHATOBLOCK_API_BASE_URL` | `whatoblock.api_base_url` | `https://api.whatoblock.com` | The API's base URL, `https` only (plain `http` only on a loopback address, for a local test server) |
 
 Keep `CONNECTOR_AUTO=false` unless an API plan covers every IP observable your platform creates.
 With `true`, each new observable from every feed and report is looked up.
@@ -125,10 +127,23 @@ indicator and does not move `valid_until`. So on every enrichment the connector,
   label.
 
 It only changes an indicator whose author is `whatoblock`. OpenCTI keeps one indicator per
-pattern, so an indicator another source created for the same address is left as it is.
+pattern, so an indicator another source created for the same address has the id of the connector's
+indicator. When its author is not `whatoblock`, the connector leaves it as it is: no update through
+the API, and the indicator and its `based-on` relationship stay out of the bundle. The observable is
+enriched as usual.
 
 A `not_seen` answer removes the connector's labels and revokes its indicator, but the observable
 keeps the score an earlier enrichment gave it.
+
+## Drafts
+
+An enrichment started in a draft runs in that draft: the bundle goes to the draft, and the labels
+the connector removes and the indicator it revokes or updates change in the draft only. Live
+knowledge changes when the draft is approved.
+
+With `CONNECTOR_VALIDATE_BEFORE_IMPORT=true`, or when a message asks for validation, and no draft, the
+connector updates nothing through the API: only the bundle goes to validation, so labels of an
+earlier verdict stay.
 
 ## Errors
 
@@ -137,17 +152,31 @@ Any failed lookup fails the work. The work shows the reason, such as
 observable keeps what it had. A failed lookup is never written as clean.
 
 - `429 rate_limited` and `503 unavailable` are retried once after the `Retry-After` the API sends,
-  when it is 60 seconds or less. A dropped connection, or a lookup without an answer within
-  30 seconds, is retried once.
+  when it is 60 seconds or less. A server error without `Retry-After` is not retried. A connection
+  that cannot be opened (refused, timed out, name not resolved) is retried once. A connection that
+  drops after the lookup was sent, or a lookup without an answer within 30 seconds, is not retried:
+  the API may have counted it.
 - `429 quota_exhausted` is not retried: its `Retry-After` runs to the next reset, often hours
   away. The message names the reset time.
 - An answer the connector cannot read (no JSON, no verdict, a field of an unexpected type) fails
   the work before anything is written.
-- Observables whose value is not a single address, such as a `1.2.3.0/24` network stored as
-  `IPv4-Addr`, are skipped without a lookup.
+- A redirect is not followed, so the API key never goes to another address: the work fails with
+  `whatoblock API answered 301, a redirect, not followed`. Check `WHATOBLOCK_API_BASE_URL`. An
+  answer over 1 MiB is not read and fails the work.
+- Observables whose value is not a single address the API accepts, such as a `198.51.100.0/24`
+  network stored as `IPv4-Addr` or an IPv6 address with a zone id (`fe80::1%eth0`), are skipped
+  without a lookup.
+- Refused key: after `401` the connector sends no request with that key for 5 minutes, and after
+  `429 quota_exhausted` none until the reset, at most 15 minutes. Lookups in that time fail with the
+  earlier error and `no request sent`. Repeated refused keys can block the client address for a
+  while, and automatic enrichment sends one lookup per new address. A changed key is used at once.
 
 In a playbook the connector always passes the bundle on, also when it skips an observable or the
-lookup fails.
+lookup fails. The observable in the bundle it returns no longer carries the `whatoblock:` labels the
+connector removed, also for a `not_seen` answer. OpenCTI 7.261215.0 merges the bundle a step returns
+with the bundle of the step before and adds up their labels, so a later step can still see the
+labels of an earlier verdict, and a later step that imports the bundle adds them back. A bundle
+cannot remove a label.
 
 ## Troubleshooting
 

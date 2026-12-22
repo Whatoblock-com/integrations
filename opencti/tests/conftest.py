@@ -12,11 +12,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from pycti import OpenCTIConnectorHelper  # noqa: E402
 
+import whatoblock.client as client_module  # noqa: E402
 from whatoblock.client import WhatoblockClient  # noqa: E402
 from whatoblock.connector import WhatoblockConnector  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
-# The recorded answers are from 17 December 2026, so the tests run at that time.
+# The recorded answers are from 17 December 2026, so the tests run at that time. Their addresses,
+# AS numbers and host names are replaced with documentation values (RFC 5737, RFC 3849, RFC 5398).
 NOW = datetime(2026, 12, 17, 10, 30, tzinfo=UTC)
 
 
@@ -29,12 +31,17 @@ class FakeResponse:
     def __init__(self, record):
         self.status_code = record["status"]
         self.headers = CaseInsensitiveDict(record["headers"])
-        self._body = record["body"]
+        body = record["body"]
+        # A string body is sent as it is (not JSON), anything else as JSON.
+        self.content = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        self.closed = False
 
-    def json(self):
-        if isinstance(self._body, str):
-            raise ValueError("not JSON")
-        return self._body
+    def iter_content(self, chunk_size):
+        for start in range(0, len(self.content), chunk_size):
+            yield self.content[start : start + chunk_size]
+
+    def close(self):
+        self.closed = True
 
 
 class FakeSession:
@@ -44,13 +51,23 @@ class FakeSession:
         self.answers = list(answers)
         self.headers = {}
         self.urls = []
+        self.kwargs = []
 
-    def get(self, url, timeout):
+    def get(self, url, timeout, **kwargs):
         self.urls.append(url)
+        self.kwargs.append(kwargs)
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
         return FakeResponse(recorded(answer) if isinstance(answer, str) else answer)
+
+
+@pytest.fixture(autouse=True)
+def no_held_keys():
+    """A key the API refused in one test is not held in the next."""
+    client_module._held_keys.clear()
+    yield
+    client_module._held_keys.clear()
 
 
 @pytest.fixture
@@ -77,6 +94,9 @@ def make_client(sleeps):
 def helper():
     helper = MagicMock()
     helper.connect_scope = "IPv4-Addr,IPv6-Addr"
+    helper.draft_id = ""
+    helper.connect_validate_before_import = False
+    helper.force_validation = False
     helper.api.indicator.read.return_value = None
     helper.stix2_create_bundle.side_effect = OpenCTIConnectorHelper.stix2_create_bundle
     helper.sent = []

@@ -1,5 +1,6 @@
 FROM python:3.12-alpine
 ENV CONNECTOR_TYPE=INTERNAL_ENRICHMENT
+ENV PYTHONDONTWRITEBYTECODE=1
 
 COPY src /opt/opencti-connector-whatoblock
 
@@ -12,4 +13,10 @@ RUN apk --no-cache upgrade && \
 
 COPY entrypoint.sh /
 RUN chmod +x /entrypoint.sh
+
+# Run as an unprivileged user: the connector only reads its code and opens
+# outbound connections
+RUN adduser -D -H -s /sbin/nologin connector
+USER connector
+
 ENTRYPOINT ["/entrypoint.sh"]

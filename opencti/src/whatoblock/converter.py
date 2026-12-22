@@ -1,5 +1,6 @@
 """Turn an IP Intelligence answer into STIX objects for OpenCTI."""
 
+import copy
 from datetime import datetime
 
 import stix2
@@ -102,6 +103,35 @@ def _relationship(relationship_type, source_id, target_id, markings):
         created_by_ref=AUTHOR.id,
         object_marking_refs=markings or None,
     )
+
+
+def without_stale_labels(stix_object, keep):
+    """A copy of a STIX object without the whatoblock labels that are not in `keep`.
+
+    OpenCTI puts the labels of an observable in `labels`, `x_opencti_labels`, `x_opencti_tags` or
+    the `labels` of an extension: all are filtered. Other labels and properties stay, and
+    `stix_object` is not changed.
+    """
+
+    def stale(value):
+        return isinstance(value, str) and value.startswith(LABEL_PREFIX) and value not in keep
+
+    result = copy.deepcopy(stix_object)
+    extensions = result.get("extensions")
+    holders = [result]
+    if isinstance(extensions, dict):
+        holders += [e for e in extensions.values() if isinstance(e, dict)]
+    for holder in holders:
+        for key in ("labels", "x_opencti_labels"):
+            if isinstance(holder.get(key), list):
+                holder[key] = [v for v in holder[key] if not stale(v)]
+        if isinstance(holder.get("x_opencti_tags"), list):
+            holder["x_opencti_tags"] = [
+                t
+                for t in holder["x_opencti_tags"]
+                if not (isinstance(t, dict) and stale(t.get("value")))
+            ]
+    return result
 
 
 def enrich_observable(stix_entity, answer, labels):

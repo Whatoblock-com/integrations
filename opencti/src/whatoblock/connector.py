@@ -1,5 +1,6 @@
 """OpenCTI internal enrichment connector for the whatoblock IP Intelligence API."""
 
+import copy
 import ipaddress
 from datetime import UTC, datetime
 
@@ -20,6 +21,28 @@ def tlp_rank(value):
     if level not in TLP_ORDER:
         raise ValueError(f"Unknown TLP level {value!r}")
     return TLP_ORDER.index(level)
+
+
+# The API reads at most 45 characters, the longest form of an IPv6 address.
+MAX_ADDRESS_LENGTH = 45
+
+
+def refusal_reason(value):
+    """Why the API would refuse the value (400 invalid_ip), or None for a single address.
+
+    Python accepts an IPv6 zone id (fe80::1%eth0), the API does not.
+    """
+    if not isinstance(value, str):
+        return "is not a single IP address"
+    if "%" in value:
+        return "has an IPv6 zone id, which the API does not accept"
+    if len(value) > MAX_ADDRESS_LENGTH or value != value.strip():
+        return "is not a single IP address"
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return "is not a single IP address"
+    return None
 
 
 class WhatoblockConnector:
@@ -94,45 +117,101 @@ class WhatoblockConnector:
             return self._skip(
                 data, "TLP of the observable is above CONNECTOR_MAX_TLP, nothing sent"
             )
-        try:
-            ipaddress.ip_address(value)
-        except ValueError:
-            return self._skip(data, f"{value!r} is not a single IP address, nothing sent")
+        refusal = refusal_reason(value)
+        if refusal:
+            return self._skip(data, f"{value!r} {refusal}, nothing sent")
 
         # Raises on any failure: the work shows the error and the observable keeps its state.
         answer = self.client.lookup(value)
         verdict = answer["verdict"]
         now = self.now()
         labels = converter.labels_for(answer)
-        removed = self._remove_outdated_labels(entity, labels)
+        # Outside a draft, a bundle that goes to validation must not be bypassed by API updates.
+        direct = self._direct_updates_allowed()
+        removed = self._remove_outdated_labels(entity, labels) if direct else set()
 
         pattern = converter.pattern_for(entity_type, value)
         wanted = converter.indicator_wanted(answer, now, self.suspicious_indicators)
-        indicator = self._our_indicator(pattern)
-        revoked = bool(indicator) and not wanted and self._revoke(indicator, now)
+        # OpenCTI keeps one indicator per pattern and our indicator's id comes from the pattern:
+        # an indicator another author created for the address is never changed, neither through
+        # the API nor through the bundle.
+        indicator = self._existing_indicator(pattern)
+        ours = bool(indicator) and self._is_ours(indicator)
+        revoked = direct and ours and not wanted and self._revoke(indicator, now)
 
         result = f"{verdict} (score {answer['score']})"
         if removed:
             result += f", removed {', '.join(sorted(removed))}"
         if revoked:
             result += ", indicator revoked"
+        if not direct and verdict == "not_seen":
+            result += ", earlier results left as they are while validation is on"
+        elif not direct:
+            result += ", earlier results left to validation"
+
+        # The bundle sent is built on a copy: the message stays as received (a playbook gets it
+        # back unchanged when sending fails), and the observable in the copy loses the whatoblock
+        # labels the answer no longer gives, as it did in OpenCTI above (only then).
+        objects, observable = self._without_stale_labels(data, labels, drop=direct)
 
         if verdict == "not_seen":
             if self._from_playbook(data):
-                self._send(data["stix_objects"])
+                self._send(objects)
             return result
 
         markings = [m["standard_id"] for m in entity.get("objectMarking") or []]
-        converter.enrich_observable(stix_entity, answer, labels)
-        objects = [converter.AUTHOR]
-        objects += converter.context_objects(stix_entity, answer, markings)
-        if wanted:
-            objects += converter.indicator_objects(stix_entity, entity_type, answer, markings, now)
-            if indicator:
+        converter.enrich_observable(observable, answer, labels)
+        objects += [converter.AUTHOR]
+        objects += converter.context_objects(observable, answer, markings)
+        if wanted and indicator and not ours:
+            result += ", indicator of another author left as it is"
+        elif wanted:
+            objects += converter.indicator_objects(observable, entity_type, answer, markings, now)
+            if indicator and direct:
                 self._refresh(indicator, answer)
             result += f", indicator valid until {answer['valid_until']}"
-        self._send(data["stix_objects"] + objects)
+        self._send(objects)
         return result
+
+    def _direct_updates_allowed(self):
+        """No API update outside a draft when the bundle goes to validation.
+
+        pycti sets the draft and force_validation of each message on the helper, and reads
+        CONNECTOR_VALIDATE_BEFORE_IMPORT into connect_validate_before_import.
+        """
+        if getattr(self.helper, "draft_id", None):
+            return True
+        return not (
+            getattr(self.helper, "connect_validate_before_import", False)
+            or getattr(self.helper, "force_validation", False)
+        )
+
+    @staticmethod
+    def _without_stale_labels(data, labels, drop=True):
+        """A copy of the received objects, with the observable's stale whatoblock labels removed.
+
+        With drop=False (no label came off through the API) the labels stay. Returns the copy and
+        the observable in it.
+        """
+        stix_entity = data["stix_entity"]
+        objects = []
+        observable = None
+        for obj in data["stix_objects"]:
+            if obj.get("id") == stix_entity["id"] and observable is None:
+                observable = (
+                    converter.without_stale_labels(obj, labels) if drop else copy.deepcopy(obj)
+                )
+                objects.append(observable)
+            else:
+                objects.append(copy.deepcopy(obj))
+        if observable is None:
+            observable = (
+                converter.without_stale_labels(stix_entity, labels)
+                if drop
+                else copy.deepcopy(stix_entity)
+            )
+            objects.append(observable)
+        return objects, observable
 
     def _remove_outdated_labels(self, entity, labels):
         """A bundle only adds labels, so our labels the answer no longer gives come off by API."""
@@ -146,15 +225,14 @@ class WhatoblockConnector:
                 removed.add(value)
         return removed
 
-    def _our_indicator(self, pattern):
-        """The indicator for this pattern, if this connector's author created it."""
-        indicator = self.helper.api.indicator.read(id=Indicator.generate_id(pattern))
-        if (
-            indicator
-            and (indicator.get("createdBy") or {}).get("standard_id") == converter.AUTHOR.id
-        ):
-            return indicator
-        return None
+    def _existing_indicator(self, pattern):
+        """The indicator OpenCTI holds for this pattern, whoever created it."""
+        return self.helper.api.indicator.read(id=Indicator.generate_id(pattern))
+
+    @staticmethod
+    def _is_ours(indicator):
+        """Whether this connector's author created the indicator."""
+        return (indicator.get("createdBy") or {}).get("standard_id") == converter.AUTHOR.id
 
     def _revoke(self, indicator, now):
         if indicator.get("revoked"):
