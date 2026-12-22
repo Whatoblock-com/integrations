@@ -6,9 +6,13 @@ import pytest
 import requests
 from requests.structures import CaseInsensitiveDict
 
-import whatoblock
+try:
+    # The module on its own, as in the integration's repository.
+    import whatoblock
+except ImportError:
+    from misp_modules.modules.expansion import whatoblock
 
-FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURES = Path(__file__).parent / "fixtures" / "whatoblock"
 KEY = "test-key-0000"
 
 
@@ -56,7 +60,11 @@ def test_discovery():
     meta = whatoblock.version()
     assert meta["config"] == whatoblock.moduleconfig
     assert list(meta["config"]) == ["api_key", "taxonomy_tags"]
+    assert meta["config"]["api_key"]["redacted"] is True
+    assert meta["config"]["api_key"]["description"]
+    assert isinstance(meta["config"]["taxonomy_tags"], str)
     assert meta["module-type"] == ["expansion"]
+    assert meta["data-source"] == "external"
 
 
 def test_request_sends_the_key_in_a_header():
@@ -65,7 +73,10 @@ def test_request_sends_the_key_in_a_header():
     assert url == "https://api.whatoblock.com/v1/ip/222.140.182.96"
     assert KEY not in url
     assert kwargs["headers"]["X-API-Key"] == KEY
-    assert kwargs["headers"]["User-Agent"] == "whatoblock-misp/1.0"
+    assert kwargs["headers"]["User-Agent"] == "whatoblock-misp/1.1"
+    assert kwargs["headers"]["Idempotency-Key"]
+    # The module stops a second before the timeout MISP sends (10 seconds when it sends none).
+    assert kwargs["timeout"] <= 9
 
 
 def test_malicious_c2_server():
@@ -181,6 +192,16 @@ def test_known_service_suppresses(fixture, value, reason):
 
 
 @pytest.mark.parametrize("taxonomy_tags", [None, "true"])
+def test_not_globally_routable(taxonomy_tags):
+    result, get, _ = run("not-seen-private.json", value="10.1.2.3", taxonomy_tags=taxonomy_tags)
+    get.assert_called_once()
+    assert len(result["results"]) == 1
+    row = address_row(result)
+    assert row["tags"] == ['whatoblock:verdict="not_seen"', 'whatoblock:reason="not_globally_routable"']
+    assert 'whatoblock:reason="not_globally_routable"' not in row["remove_tags"]
+
+
+@pytest.mark.parametrize("taxonomy_tags", [None, "true"])
 def test_not_seen_keeps_only_its_verdict_tag(taxonomy_tags):
     result, _, _ = run("not-seen.json", value="193.0.14.129", taxonomy_tags=taxonomy_tags)
     assert len(result["results"]) == 1
@@ -214,7 +235,10 @@ def test_taxonomy_tags_needs_true_or_false():
 
 
 def test_taxonomy_holds_every_whatoblock_tag():
-    taxonomy = json.loads((Path(__file__).parents[1] / "taxonomy/whatoblock/machinetag.json").read_text())
+    path = Path(__file__).parents[1] / "taxonomy/whatoblock/machinetag.json"
+    if not path.is_file():
+        pytest.skip("the whatoblock taxonomy is kept in misp-taxonomies")
+    taxonomy = json.loads(path.read_text())
     tags = {
         f'{taxonomy["namespace"]}:{values["predicate"]}="{entry["value"]}"'
         for values in taxonomy["values"]
@@ -247,6 +271,15 @@ def test_rate_limited_is_retried_once():
     assert get.call_count == 2
     sleep.assert_called_once_with(1)
     assert address_row(result)["tags"][0] == 'whatoblock:verdict="malicious"'
+    # The retry carries the same Idempotency-Key, so the API counts the lookup once.
+    first, second = (c.kwargs["headers"]["Idempotency-Key"] for c in get.call_args_list)
+    assert first == second
+
+
+def test_each_lookup_has_its_own_idempotency_key():
+    _, first, _ = run("malicious-c2-server.json")
+    _, second, _ = run("malicious-c2-server.json")
+    assert first.call_args.kwargs["headers"]["Idempotency-Key"] != second.call_args.kwargs["headers"]["Idempotency-Key"]
 
 
 def test_rate_limited_twice_is_an_error():
@@ -293,12 +326,73 @@ def test_connection_error_is_retried_once():
         result = whatoblock.handler(query())
     assert get.call_count == 2
     assert result == {"error": "whatoblock API not reachable (ConnectionError)"}
+    first, second = (c.kwargs["headers"]["Idempotency-Key"] for c in get.call_args_list)
+    assert first == second
 
 
-def test_answer_without_verdict_is_an_error():
+def test_dropped_connection_then_answer():
+    answers = [requests.ConnectionError("reset"), recorded("malicious-c2-server.json")]
+    with patch.object(whatoblock.requests, "get", side_effect=answers) as get:
+        result = whatoblock.handler(query())
+    assert get.call_count == 2
+    assert address_row(result)["tags"][0] == 'whatoblock:verdict="malicious"'
+
+
+@pytest.mark.parametrize("error", [requests.ReadTimeout("slow"), requests.ConnectTimeout("no route")])
+def test_timeout_is_not_retried(error):
+    # A timeout has used the time MISP gives the module, so the module answers with its own error at once.
+    with patch.object(whatoblock.requests, "get", side_effect=error) as get:
+        result = whatoblock.handler(query(timeout=30))
+    assert get.call_count == 1
+    assert get.call_args.kwargs["timeout"] == pytest.approx(29, abs=0.5)
+    assert result == {"error": "whatoblock API did not answer in time"}
+
+
+def test_connection_error_without_time_left_is_not_retried():
+    with patch.object(whatoblock.requests, "get", side_effect=requests.ConnectionError("reset")) as get:
+        result = whatoblock.handler(query(timeout=1))
+    assert get.call_count == 1
+    assert result == {"error": "whatoblock API not reachable (ConnectionError)"}
+
+
+@pytest.mark.parametrize("status", [500, 502, 504, 520, 522, 524])
+def test_server_error_without_json_is_unavailable(status):
+    failed = requests.Response()
+    failed.status_code = status
+    failed._content = b"<html>error</html>"
+    with (
+        patch.object(whatoblock.requests, "get", side_effect=[failed, recorded("not-seen.json")]) as get,
+        patch.object(whatoblock.time, "sleep") as sleep,
+    ):
+        result = whatoblock.handler(query(value="193.0.14.129"))
+    assert get.call_count == 2
+    sleep.assert_called_once_with(1)
+    assert "results" in result
+
+    with (
+        patch.object(whatoblock.requests, "get", return_value=failed),
+        patch.object(whatoblock.time, "sleep"),
+    ):
+        assert whatoblock.handler(query()) == {"error": f"whatoblock API {status} unavailable"}
+
+
+def test_proxy_refusal_without_json():
+    refused = requests.Response()
+    refused.status_code = 407
+    refused._content = b"<html>proxy authentication required</html>"
+    with patch.object(whatoblock.requests, "get", return_value=refused) as get:
+        assert whatoblock.handler(query()) == {"error": "whatoblock API 407"}
+    get.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"<html>gateway</html>", b'{"ip": "222.140.182.96", "verdict": "mal', b"[1, 2, 3]", b'{"verdict": "unknown"}'],
+)
+def test_answer_without_verdict_is_an_error(content):
     response = requests.Response()
     response.status_code = 200
-    response._content = b"<html>gateway</html>"
+    response._content = content
     with patch.object(whatoblock.requests, "get", return_value=response):
         assert whatoblock.handler(query()) == {"error": "whatoblock API sent an answer without a verdict"}
 

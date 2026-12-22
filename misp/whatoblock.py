@@ -9,6 +9,7 @@ attribute again replaces its earlier verdict instead of adding to it.
 import ipaddress
 import json
 import time
+import uuid
 
 import requests
 
@@ -20,7 +21,7 @@ mispattributes = {
     "analyst_data": False,
 }
 moduleinfo = {
-    "version": "1.0",
+    "version": "1.1",
     "author": "whatoblock",
     "description": "Tag IP addresses with the verdict and reasons of the whatoblock IP Intelligence API.",
     "module-type": ["expansion"],
@@ -32,10 +33,10 @@ moduleinfo = {
         " whatoblock:verdict tag (malicious, suspicious, known_service or not_seen) and whatoblock:reason tags."
         ' With taxonomy_tags set to true it also adds ioc:artifact-state="malicious", false-positive:risk="high"'
         " and RSIT and Tor tags for what the address did. Enriching again removes the tags the new answer no"
-        " longer gives (MISP 2.5.48 or later, with the tagger permission). A text attribute holds the verdict,"
+        " longer gives (MISP 2.5.53 or later, with the tagger permission). A text attribute holds the verdict,"
         " the reasons and valid_until, and a link attribute points to the evidence. to_ids is never changed: MISP"
-        " ignores it in enrichment results. Load the whatoblock taxonomy from the integration's repository so"
-        " that taggers can use the whatoblock tags."
+        " ignores it in enrichment results. A failed lookup returns an error and leaves the attribute as it was."
+        " Enable the whatoblock taxonomy so that users with only the tagger permission can use its tags."
     ),
     "references": ["https://whatoblock.com/documentation/ip-lookup-api"],
     "input": "An ip-src, ip-dst, ip-src|port or ip-dst|port attribute.",
@@ -43,7 +44,11 @@ moduleinfo = {
     "data-source": "external",
 }
 moduleconfig = {
-    "api_key": "Your whatoblock API key, from your profile on whatoblock.com. Required.",
+    # With redacted, MISP shows the saved key as ***** and its settings API does not return it.
+    "api_key": {
+        "description": "Your whatoblock API key, from your profile on whatoblock.com. Required.",
+        "redacted": True,
+    },
     "taxonomy_tags": (
         "true or false (default: false). When true, the module also adds ioc, rsit, tor and false-positive tags,"
         " and enriching again removes those tags when the new answer does not give them, even if an analyst"
@@ -54,11 +59,12 @@ moduleconfig = {
 API_URL = "https://api.whatoblock.com/v1/ip/"
 USER_AGENT = "whatoblock-misp/" + moduleinfo["version"]
 # MISP 3.0 sends its own timeout with each query; older versions wait 10 seconds by default.
-DEFAULT_BUDGET = 10
+DEFAULT_TIMEOUT = 10
+# The module stops this many seconds before that timeout, so MISP shows its error instead of a bare timeout.
+TIMEOUT_MARGIN = 1
+MIN_TIMEOUT = 1
 MAX_RETRY_AFTER = 60
 RETRY_CODES = ("rate_limited", "unavailable")
-# For a refusal without a JSON body, such as one from a proxy on the way.
-DEFAULT_CODES = {429: "rate_limited", 502: "unavailable", 503: "unavailable", 504: "unavailable"}
 
 VERDICTS = ("malicious", "suspicious", "known_service", "not_seen")
 # Every reason code the API documents. Codes added later are left out of the tags, as the API asks.
@@ -124,15 +130,27 @@ class NotChecked(Exception):
 
 
 def lookup(ip, api_key, budget):
-    """Return the API answer for one address, retrying once when the API asks for a short wait."""
+    """Return the API answer for one address.
+
+    A dropped connection, a rate limit or a busy moment is tried once more when the wait fits in the budget.
+    Both tries carry the same Idempotency-Key, so the API counts the lookup once.
+    """
     deadline = time.monotonic() + budget
-    headers = {"X-API-Key": api_key, "Accept": "application/json", "User-Agent": USER_AGENT}
+    headers = {
+        "X-API-Key": api_key,
+        "Accept": "application/json",
+        "User-Agent": USER_AGENT,
+        "Idempotency-Key": uuid.uuid4().hex,
+    }
     retried = False
     while True:
+        timeout = max(deadline - time.monotonic(), MIN_TIMEOUT)
         try:
-            response = requests.get(API_URL + ip, headers=headers, timeout=max(deadline - time.monotonic(), 1))
+            response = requests.get(API_URL + ip, headers=headers, timeout=timeout)
+        except requests.Timeout:
+            raise NotChecked("whatoblock API did not answer in time") from None
         except requests.RequestException as exc:
-            if retried:
+            if retried or deadline - time.monotonic() < MIN_TIMEOUT:
                 raise NotChecked(f"whatoblock API not reachable ({type(exc).__name__})") from None
             retried = True
             continue
@@ -146,14 +164,25 @@ def lookup(ip, api_key, budget):
             return body
         status = response.status_code
         body = body if isinstance(body, dict) else {}
-        code = body.get("code") or DEFAULT_CODES.get(status, str(status))
+        code = body.get("code") or default_code(status)
         wait = retry_after(response)
-        if not retried and code in RETRY_CODES and wait <= MAX_RETRY_AFTER and wait < deadline - time.monotonic() - 1:
+        fits = wait <= MAX_RETRY_AFTER and wait < deadline - time.monotonic() - MIN_TIMEOUT
+        if not retried and code in RETRY_CODES and fits:
             retried = True
             time.sleep(wait)
             continue
+        error = f"whatoblock API {status} {code}".rstrip()
         message = str(body.get("message") or "")[:200]
-        raise NotChecked(f"whatoblock API {status} {code}" + (f": {message}" if message else ""))
+        raise NotChecked(error + (f": {message}" if message else ""))
+
+
+def default_code(status):
+    """The code for a refusal without a JSON body, such as one from a proxy or CDN on the way."""
+    if status == 429:
+        return "rate_limited"
+    if status >= 500:
+        return "unavailable"
+    return ""
 
 
 def retry_after(response):
@@ -167,20 +196,20 @@ def tags_for(answer, taxonomy_tags):
     """The tags for an answer. Every answer gets exactly one whatoblock:verdict tag, not_seen included."""
     verdict = answer["verdict"]
     reasons = [r for r in answer.get("reasons") or [] if r in REASONS]
-    tags = [verdict_tag(verdict)]
-    if verdict == "not_seen":
+    if verdict == "known_service":
+        reasons = [r for r in reasons if r in KNOWN_SERVICE_REASONS]
+    # A not_seen answer has no reason, or not_globally_routable for a private or reserved address.
+    tags = [verdict_tag(verdict), *(reason_tag(r) for r in reasons)]
+    if not taxonomy_tags:
         return tags
     if verdict == "known_service":
-        tags.extend(reason_tag(r) for r in reasons if r in KNOWN_SERVICE_REASONS)
-        if taxonomy_tags:
-            tags.append(KNOWN_SERVICE_TAG)
-        return tags
-    tags.extend(reason_tag(r) for r in reasons)
-    if taxonomy_tags:
-        if verdict == "malicious":
-            tags.append(MALICIOUS_TAG)
+        tags.append(KNOWN_SERVICE_TAG)
+    if verdict == "malicious":
+        tags.append(MALICIOUS_TAG)
+    if verdict in ("malicious", "suspicious"):
         tags.extend(REASON_TAXONOMY[r] for r in reasons if r in REASON_TAXONOMY)
-        if any(t.get("name") in BRUTE_FORCE_BEHAVIOUR for t in answer.get("tags") or []):
+        behaviour = {t.get("name") for t in answer.get("tags") or [] if isinstance(t, dict)}
+        if behaviour & BRUTE_FORCE_BEHAVIOUR:
             tags.append(BRUTE_FORCE_TAG)
     return list(dict.fromkeys(tags))
 
@@ -204,23 +233,12 @@ def build_results(attribute_type, value, answer, taxonomy_tags=False):
     if answer["verdict"] != "not_seen":
         rows.append({"types": ["text"], "values": [summary(answer)], "comment": "whatoblock IP Intelligence"})
         if answer.get("evidence_url"):
-            rows.append(
-                {
-                    "types": ["link"],
-                    "values": [answer["evidence_url"]],
-                    "comment": f"whatoblock evidence for {answer['ip']}",
-                }
-            )
+            comment = f"whatoblock evidence for {answer['ip']}"
+            rows.append({"types": ["link"], "values": [answer["evidence_url"]], "comment": comment})
     # remove_tags is never empty: that is what makes MISP change the tags of the attribute the event already
     # holds instead of trying to create it a second time.
-    rows.append(
-        {
-            "types": [attribute_type],
-            "values": [value],
-            "tags": tags,
-            "remove_tags": sorted(managed.difference(tags)),
-        }
-    )
+    remove_tags = sorted(managed.difference(tags))
+    rows.append({"types": [attribute_type], "values": [value], "tags": tags, "remove_tags": remove_tags})
     return {"results": rows}
 
 
@@ -248,11 +266,11 @@ def handler(q=False):
     if address is None or "%" in ip:
         return {"error": f"Not an IP address: {ip[:64]}"}
     try:
-        budget = float(request.get("timeout") or DEFAULT_BUDGET)
+        timeout = float(request.get("timeout") or DEFAULT_TIMEOUT)
     except (TypeError, ValueError):
-        budget = DEFAULT_BUDGET
+        timeout = DEFAULT_TIMEOUT
     try:
-        answer = lookup(str(address), api_key, budget)
+        answer = lookup(str(address), api_key, max(timeout - TIMEOUT_MARGIN, MIN_TIMEOUT))
     except NotChecked as exc:
         # An error keeps the attribute as it was. An empty result would read as a clean address.
         return {"error": str(exc)}
