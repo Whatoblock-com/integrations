@@ -30,6 +30,7 @@ class WhatoblockConnector:
         self.suspicious_indicators = suspicious_indicators
         self.scope = {s.strip().lower() for s in helper.connect_scope.split(",")}
         self.now = lambda: datetime.now(UTC).replace(microsecond=0)
+        self._bundle_sent = False
 
     def start(self):
         for verdict, color in converter.VERDICT_COLORS.items():
@@ -44,11 +45,14 @@ class WhatoblockConnector:
         self.helper.listen(message_callback=self.process_message)
 
     def process_message(self, data):
+        self._bundle_sent = False
         try:
             return self._process(data)
         except Exception:
-            # A playbook waits for exactly one bundle, also when the lookup failed.
-            if self._from_playbook(data):
+            # A playbook waits for exactly one bundle, also when the lookup failed. A bundle that
+            # was already handed over (even if that raised) is not sent again: the next step
+            # would run twice.
+            if self._from_playbook(data) and not self._bundle_sent:
                 self._send(data["stix_objects"])
             raise
 
@@ -58,6 +62,7 @@ class WhatoblockConnector:
 
     def _send(self, objects):
         bundle = self.helper.stix2_create_bundle(objects)
+        self._bundle_sent = True
         self.helper.send_stix2_bundle(bundle, cleanup_inconsistent_bundle=True)
 
     def _skip(self, data, message):
@@ -184,3 +189,11 @@ class WhatoblockConnector:
                 {"key": "confidence", "value": [confidence]},
             ],
         )
+        # The bundle adds the label of the new verdict, the one of the earlier verdict comes off.
+        keep = converter.LABEL_PREFIX + answer["verdict"]
+        for label in indicator.get("objectLabel") or []:
+            value = label.get("value", "")
+            if value.startswith(converter.LABEL_PREFIX) and value != keep:
+                self.helper.api.stix_domain_object.remove_label(
+                    id=indicator["id"], label_id=label["id"]
+                )

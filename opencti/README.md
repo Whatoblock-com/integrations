@@ -10,12 +10,13 @@ platform settings below in more detail.
 
 ## Requirements
 
-- OpenCTI 7. Tested with OpenCTI 7.261210.0 and pycti 7.261210.0 in December 2026.
+- OpenCTI 7. Tested with OpenCTI 7.261210.0 and 7.261215.0 (pycti 7.261210.0 and 7.261215.0) in
+  December 2026.
 - An API key from your whatoblock profile. Every lookup counts against your allowance, also when the
   answer is `not_seen`. See [Daily allowance](https://whatoblock.com/documentation/ip-lookup-api).
 - Docker, or Python 3.12 if you run the connector without Docker.
 
-pycti has to match your platform version. If your OpenCTI is not 7.261210.0, set the `pycti`
+pycti has to match your platform version. If your OpenCTI is not 7.261215.0, set the `pycti`
 line in `src/requirements.txt` to your platform version before you build.
 
 ## Install
@@ -119,8 +120,9 @@ indicator and does not move `valid_until`. So on every enrichment the connector,
 - removes the `whatoblock:` labels the new answer no longer gives,
 - revokes its indicator when the new answer no longer supports one (revoked, `valid_until` now,
   detection off),
-- reactivates its indicator when the address is malicious again, with the new `valid_until`,
-  score, type and confidence.
+- updates its indicator when the new answer still supports one, for example when the address is
+  malicious again: reactivated, with the new `valid_until`, score, type, confidence and verdict
+  label.
 
 It only changes an indicator whose author is `whatoblock`. OpenCTI keeps one indicator per
 pattern, so an indicator another source created for the same address is left as it is.
@@ -135,9 +137,12 @@ Any failed lookup fails the work. The work shows the reason, such as
 observable keeps what it had. A failed lookup is never written as clean.
 
 - `429 rate_limited` and `503 unavailable` are retried once after the `Retry-After` the API sends,
-  when it is 60 seconds or less. A dropped connection is retried once.
+  when it is 60 seconds or less. A dropped connection, or a lookup without an answer within
+  30 seconds, is retried once.
 - `429 quota_exhausted` is not retried: its `Retry-After` runs to the next reset, often hours
   away. The message names the reset time.
+- An answer the connector cannot read (no JSON, no verdict, a field of an unexpected type) fails
+  the work before anything is written.
 - Observables whose value is not a single address, such as a `1.2.3.0/24` network stored as
   `IPv4-Addr`, are skipped without a lookup.
 

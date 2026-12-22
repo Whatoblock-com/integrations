@@ -1,5 +1,7 @@
 import pytest
 import requests
+from conftest import recorded
+from urllib3.exceptions import MaxRetryError, ReadTimeoutError
 
 from whatoblock.client import WhatoblockError
 
@@ -80,12 +82,68 @@ def test_dropped_connection_is_retried_once(make_client):
 
 
 def test_two_dropped_connections_fail(make_client):
-    client, _ = make_client(requests.ConnectionError("reset"), requests.Timeout("slow"))
-    with pytest.raises(WhatoblockError, match="not reachable: Timeout"):
+    client, _ = make_client(requests.ConnectionError("reset"), requests.ConnectionError("reset"))
+    with pytest.raises(WhatoblockError, match="not reachable: ConnectionError"):
         client.lookup("1.1.1.1")
+
+
+@pytest.mark.parametrize(
+    "timeout",
+    [
+        requests.ReadTimeout("slow"),
+        # How requests reports a read timeout when urllib3 retries are off.
+        requests.ConnectionError(
+            MaxRetryError(None, "/v1/ip/1.1.1.1", ReadTimeoutError(None, "/", "timed out"))
+        ),
+    ],
+)
+def test_timeout_names_the_wait(make_client, timeout):
+    client, _ = make_client(timeout, timeout)
+    with pytest.raises(WhatoblockError, match="did not answer within 30 seconds"):
+        client.lookup("1.1.1.1")
+
+
+def test_error_without_json_has_no_code(make_client):
+    client, _ = make_client({"status": 500, "headers": {}, "body": "<html>"})
+    with pytest.raises(WhatoblockError) as err:
+        client.lookup("1.1.1.1")
+    assert str(err.value) == "whatoblock API answered 500: no JSON body"
+    assert err.value.code is None
 
 
 def test_answer_without_a_verdict_is_a_failure(make_client):
     client, _ = make_client({"status": 200, "headers": {}, "body": "<html>"})
     with pytest.raises(WhatoblockError):
         client.lookup("1.1.1.1")
+
+
+def malicious_with(**fields):
+    record = recorded("malicious-222.140.182.96.json")
+    record["body"].update(fields)
+    return record
+
+
+@pytest.mark.parametrize(
+    ("fields", "named"),
+    [
+        ({"score": "high"}, "score"),
+        ({"valid_until": "tomorrow"}, "valid_until"),
+        ({"last_seen": "2026-12-07T03:00:00"}, "last_seen"),
+        ({"reasons": "c2_server"}, "reasons"),
+        ({"asn": {"number": "AS4837"}}, "asn"),
+        ({"c2": ["sample"]}, "c2"),
+        ({"country": 156}, "country"),
+    ],
+)
+def test_answer_with_unexpected_values_is_a_failure(make_client, fields, named):
+    client, _ = make_client(malicious_with(**fields))
+    with pytest.raises(WhatoblockError) as err:
+        client.lookup("222.140.182.96")
+    assert str(err.value) == f"whatoblock API answered 200 with unexpected values in: {named}"
+
+
+def test_null_lists_read_as_empty(make_client):
+    client, _ = make_client(malicious_with(reasons=None, earlier_reasons=None, c2=None))
+    answer = client.lookup("222.140.182.96")
+    assert answer["reasons"] == []
+    assert answer["earlier_reasons"] == []

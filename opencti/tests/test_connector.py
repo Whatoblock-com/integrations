@@ -1,5 +1,5 @@
 import pytest
-from conftest import message
+from conftest import message, recorded
 from pycti import Indicator
 
 from whatoblock.client import WhatoblockError
@@ -118,6 +118,23 @@ def test_malicious_again_reactivates_and_moves_our_revoked_indicator(make_connec
     assert {"key": "x_opencti_detection", "value": [True]} in update["input"]
 
 
+def test_verdict_change_moves_the_label_of_our_indicator(make_connector, helper):
+    indicator = our_indicator("23.191.200.64")
+    indicator["objectLabel"] = [
+        {"id": "label-whatoblock:malicious", "value": "whatoblock:malicious"},
+        {"id": "label-apt-x", "value": "apt-x"},
+    ]
+    helper.api.indicator.read.return_value = indicator
+    connector = make_connector("suspicious-23.191.200.64.json", suspicious_indicators=True)
+    connector.process_message(message("23.191.200.64"))
+
+    helper.api.stix_domain_object.remove_label.assert_called_once_with(
+        id="indicator-internal-id", label_id="label-whatoblock:malicious"
+    )
+    [indicator] = by_type(helper.sent[0], "indicator")
+    assert indicator["labels"] == ["whatoblock:suspicious"]
+
+
 def test_indicator_of_another_author_is_left_alone(make_connector, helper):
     helper.api.indicator.read.return_value = our_indicator(
         "136.158.30.165", author="identity--00000000-0000-4000-8000-000000000000"
@@ -207,6 +224,27 @@ def test_failed_lookup_in_a_playbook_passes_the_bundle_on_and_fails(make_connect
     with pytest.raises(WhatoblockError):
         make_connector("error-401.json").process_message(data)
     assert [b["objects"] for b in helper.sent] == [data["stix_objects"]]
+
+
+def test_answer_with_unexpected_values_changes_nothing(make_connector, helper):
+    answer = recorded("malicious-222.140.182.96.json")
+    answer["body"]["valid_until"] = "tomorrow"
+    helper.api.indicator.read.return_value = our_indicator("222.140.182.96")
+    connector = make_connector(answer)
+    data = message("222.140.182.96", labels=["whatoblock:suspicious"])
+    with pytest.raises(WhatoblockError, match="unexpected values in: valid_until"):
+        connector.process_message(data)
+    helper.api.stix_cyber_observable.remove_label.assert_not_called()
+    helper.api.stix_domain_object.update_field.assert_not_called()
+    assert helper.sent == []
+
+
+def test_playbook_bundle_is_not_sent_twice_when_sending_fails(make_connector, helper):
+    helper.send_stix2_bundle.side_effect = RuntimeError("playbook step refused")
+    data = message("193.0.14.129", playbook=True)
+    with pytest.raises(RuntimeError):
+        make_connector("not_seen-193.0.14.129.json").process_message(data)
+    assert helper.send_stix2_bundle.call_count == 1
 
 
 def test_observable_above_max_tlp_is_not_sent(make_connector, helper):
