@@ -2,6 +2,7 @@
   "namespace": "whatoblock",
   "description": "Verdicts and reasons of the whatoblock IP Intelligence API for IP addresses.",
   "version": 1,
+  "expanded": "whatoblock IP Intelligence",
   "uuid": "7abea7cb-6502-4716-841a-046ff7d8992d",
   "refs": [
     "https://whatoblock.com/documentation/ip-lookup-api"
@@ -28,7 +29,7 @@
         {
           "value": "malicious",
           "expanded": "Malicious",
-          "description": "In the answer's time the address acted as a C2 server, downloaded malware from a C2 server while scanning, scanned broadly, took part in a layer 7 DDoS or sent a payload that marks it malicious. Block or alert.",
+          "description": "In the lookup window the address acted as a C2 server, downloaded malware from a C2 server while scanning, scanned broadly, took part in a layer 7 DDoS or sent a payload that marks it malicious. Block or alert.",
           "uuid": "07ff69d5-9e9b-46e2-89bb-df01223093c4"
         },
         {
@@ -46,7 +47,7 @@
         {
           "value": "not_seen",
           "expanded": "Not seen",
-          "description": "Not recorded in the answer's time. That is no proof that the address is clean.",
+          "description": "Not recorded in the lookup window. That is no proof that the address is clean.",
           "uuid": "3f90786f-1f24-47f0-aea0-ecc852de4351"
         }
       ]
@@ -75,19 +76,19 @@
         {
           "value": "c2_download",
           "expanded": "C2 download",
-          "description": "Downloaded malware from a C2 server and scanned the sensors over TCP.",
+          "description": "Downloaded malware from a C2 server and reached whatoblock sensors over TCP.",
           "uuid": "0ee859d8-88c3-4098-838f-21be757d04d5"
         },
         {
           "value": "malicious_behaviour",
           "expanded": "Malicious behaviour",
-          "description": "Sent a payload that marks an address malicious and scanned the sensors over TCP.",
+          "description": "Sent a payload that marks an address malicious and reached whatoblock sensors over TCP.",
           "uuid": "538d29bf-8394-4f48-8063-2dac52782dcd"
         },
         {
           "value": "scanning_broad",
           "expanded": "Broad scanning",
-          "description": "At least 100 TCP events on at least 3 sensor services, over several active hours.",
+          "description": "Many TCP events on several services of whatoblock sensors, over several active hours.",
           "uuid": "d678510f-abaa-4ea6-b883-d4320363ee77"
         },
         {
@@ -99,13 +100,13 @@
         {
           "value": "exploit_attempt",
           "expanded": "Exploit attempt",
-          "description": "Its traffic carried CVE tags.",
+          "description": "Its traffic matched an exploit for a known CVE.",
           "uuid": "97e28728-78d9-4a20-81cf-bdf73d735155"
         },
         {
           "value": "scanning",
           "expanded": "Scanning",
-          "description": "Reached the sensors over TCP.",
+          "description": "Reached whatoblock sensors over TCP.",
           "uuid": "9d601471-8db4-4703-bfd1-67f46dcaccfd"
         },
         {
@@ -141,7 +142,7 @@
         {
           "value": "scanning_udp",
           "expanded": "UDP scanning",
-          "description": "Reached the sensors over UDP.",
+          "description": "Reached whatoblock sensors over UDP.",
           "uuid": "4020742d-d16b-4df6-981c-85d0d22578f0"
         },
         {

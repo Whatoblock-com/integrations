@@ -6,7 +6,8 @@ An expansion module for [misp-modules](https://github.com/MISP/misp-modules) tha
 It enriches `ip-src`, `ip-dst`, `ip-src|port` and `ip-dst|port` attributes. For each one it returns:
 
 - one `whatoblock:verdict` tag for the latest answer and `whatoblock:reason` tags on the attribute,
-- a `text` attribute such as `222.140.182.96 malicious until 2027-01-05T02:00:00Z: c2_server, malicious_behaviour, scanning`,
+- a `text` attribute such as `192.0.2.10 malicious: c2_server, malicious_behaviour, scanning`, with `valid_until` in
+  its comment while it lies ahead (`whatoblock IP Intelligence, valid until 2027-01-05T02:00:00Z`),
 - a `link` attribute to the evidence page of the address (IPv4 only, the API has no evidence page for IPv6 yet).
 
 When you enrich an attribute again, the tags of the earlier verdict are taken off, so an address that went from
@@ -16,8 +17,9 @@ MISP taxonomies (`ioc`, `rsit`, `tor`, `false-positive`).
 ## Requirements
 
 - MISP 2.5.53 or later, or MISP 3.0. Tested with MISP 3.0.0 with misp-modules 3.1.7, and MISP 3.0.1 with
-  misp-modules 3.1.9. MISP 2.5.48 to 2.5.52 read the module's settings under the wrong names, so the module
-  answers that the API key is missing.
+  misp-modules 3.1.9. Do not enable the module on MISP before 2.5.53: those versions cannot read its `api_key`
+  setting definition, so the module gets no key, and on PHP 8 the Enrich attribute and Enrich event jobs can fail
+  for every enrichment module.
 - misp-modules with Python 3.10 or later and `requests` (both ship with misp-modules).
 - A whatoblock API key. Any key from your profile works.
 - The `whatoblock` taxonomy from `taxonomy/whatoblock/machinetag.json` loaded and enabled (see below).
@@ -80,7 +82,8 @@ Then open the `whatoblock` taxonomy under Event Actions, Taxonomies, enable it a
 3. Set `Plugin.Enrichment_whatoblock_enabled` to `true` and `Plugin.Enrichment_whatoblock_api_key` to your API key.
    Give MISP its own named key in your profile, so you can delete it alone.
 4. Optional: set `Plugin.Enrichment_whatoblock_taxonomy_tags` to `true` to also add `ioc`, `rsit`, `tor` and
-   `false-positive` tags (default `false`). Enable those taxonomies with all their tags first.
+   `false-positive` tags (default `false`). Enable those taxonomies with all their tags first. Read Enriching again
+   before you turn it on: enriching again can then take off such tags that an analyst added.
 
 The users who run the enrichment need the tagger permission, because taking tags off needs it.
 
@@ -140,8 +143,11 @@ show up in a Tags to remove field that you can edit before you submit. The Enric
 background jobs apply them directly.
 
 By default the module takes off only `whatoblock` tags, never a tag of another taxonomy. With `taxonomy_tags` on it
-also lists the `ioc`, `rsit`, `tor` and `false-positive` tags of the tables above under `remove_tags`. Enriching
-again then removes such a tag when the new answer does not give it, even if an analyst added it by hand.
+also lists the 9 `ioc`, `rsit`, `tor` and `false-positive` tags of the tables above under `remove_tags` when the new
+answer does not give them. MISP cannot tell who added a tag, so such a tag comes off also when an analyst added it
+by hand, on every attribute of the event with the same type and value. MISP logs each removal. Other tags of
+those taxonomies, such as `rsit:fraud="phishing"`, are never taken off. Keep `taxonomy_tags` off if analysts set
+these 9 tags themselves.
 
 MISP ignores `remove_tags` for a user without the tagger permission. It then handles the row for the enriched
 attribute as a new attribute: it is refused as a duplicate, or added as a second attribute without tags when the
@@ -149,8 +155,10 @@ enriched one has a category other than Network activity. Either way the verdict 
 attribute. The text and link attributes still arrive. Give the user the tagger permission to get the tags.
 
 To keep verdicts current, enrich again on a schedule, for example with `/events/enrichEvent` from a cron job or a
-MISP workflow. The text attribute is new each time the verdict, the reasons or `valid_until` change, so the older
-ones stay as a history.
+MISP workflow. The text attribute holds only the verdict and the reasons. A new one is added when they change, and
+MISP never takes back the text attributes of earlier runs, so the older ones stay as a history next to the current
+tags. When only `valid_until` changed, MISP skips the text as a duplicate and the existing one keeps the
+`valid_until` of the run that added it in its comment. The tags always follow the latest answer.
 
 ## Setting to_ids
 
@@ -193,17 +201,28 @@ they are.
   an error and changes nothing on the attribute. MISP shows the error when you enrich by hand. The background jobs
   skip a module error without a message, so part of an event can stay unenriched when the allowance runs out.
 - Retries: a `rate_limited` or `unavailable` answer, or a dropped connection, is tried once more, after
-  `Retry-After` for an answer, only when that fits in the time MISP gives the module (`Plugin.Enrichment_timeout`,
-  10 seconds by default). Both tries carry the same `Idempotency-Key`, so the API counts the lookup once.
-  `quota_exhausted` is never waited out, and a lookup that ran out of time is not tried again.
-- Timeout: the module stops one second before the time MISP gives it, so MISP shows `whatoblock API did not
-  answer in time` instead of a bare `Timeout.`.
+  `Retry-After` for an answer, only when that fits in the time MISP gives the module
+  (`Plugin.Enrichment_whatoblock_execution_timeout` when set, otherwise `Plugin.Enrichment_timeout`, 10 seconds by
+  default). Both tries carry the same `Idempotency-Key`, so the API counts the lookup once. `quota_exhausted` is
+  never waited out, a server error without `Retry-After` (502, 504, a CDN error page) is not tried again, and
+  neither is a lookup that ran out of time.
+- Timeout: the module answers within the time MISP gives it, less one second, whatever the network does (slow
+  name lookup, slow connect, an answer that arrives slowly), so MISP shows `whatoblock API did not answer in time`
+  instead of a bare `Timeout.`.
+- Redirects are not followed, so the API key is only ever sent to `api.whatoblock.com`. An answer larger than
+  1 MiB is refused.
+- Refused key: after `401 unauthorized` the module sends no request with that key for 5 minutes, and after
+  `429 quota_exhausted` until the reset, at most 15 minutes. It answers with the earlier error instead. The API bans a
+  client address for 15 minutes after 20 refused keys in 5 minutes, and the Enrich event job asks once per attribute.
+  A new key is used at once. misp-modules keeps this in memory only, a restart clears it.
+- The API answers within 18 seconds even when it is busy. If `did not answer in time` shows up often, raise
+  `Plugin.Enrichment_whatoblock_execution_timeout` to 20.
 - Expiry: MISP decay models do not read `valid_until`. They count from the attribute's `last_seen`, or from its
-  last change, and an enrichment cannot set `last_seen`. Keep `valid_until` from the text attribute in mind, and
-  enrich again: once the evidence is older than `valid_until` the API answers with a lower verdict and the tags
-  follow.
-- A fresh answer's `valid_until` always lies ahead. Once the `valid_until` in the text attribute has passed, the
-  tags are out of date until the next enrichment.
+  last change, and an enrichment cannot set `last_seen`. Keep `valid_until` from the text attribute's comment in
+  mind, and enrich again: once the evidence is older than `valid_until` the API answers with a lower verdict and
+  the tags follow.
+- A fresh answer's `valid_until` always lies ahead. Once the `valid_until` in the text attribute's comment has
+  passed, the tags are out of date until the next enrichment.
 - Hover: the module is not offered as a hover module, because every hover would count as a lookup.
 
 ## Troubleshooting
@@ -217,7 +236,10 @@ they are.
   four) is enabled with all its tags.
 - `Plugin.Enrichment_whatoblock_taxonomy_tags must be true or false`: set the option to `true` or `false`, or
   leave it empty.
-- `The whatoblock API key is missing` although it is set: the MISP version is older than 2.5.53.
+- `The whatoblock API key is missing` although it is set: the MISP version is older than 2.5.53. Disable the
+  module and upgrade MISP.
+- `The whatoblock API key holds characters no key has`: the saved key has a character such as a typographic quote
+  or a line break from copying. Paste the key again.
 - A second attribute with the same address appears: the user who ran the enrichment lacks the tagger permission,
   see Enriching again.
 
@@ -230,4 +252,5 @@ pytest
 ruff check . && ruff format --check .
 ```
 
-The tests run offline against answers recorded from the API in December 2026.
+The tests run offline against answers recorded from the API in December 2026. The addresses of malicious and
+suspicious hosts in them are replaced with documentation addresses.

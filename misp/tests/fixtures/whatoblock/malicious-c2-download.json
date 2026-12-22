@@ -4,10 +4,8 @@
   "content-type": "application/json"
  },
  "body": {
-  "ip": "178.88.38.6",
-  "seen": true,
+  "ip": "192.0.2.20",
   "verdict": "malicious",
-  "score": 83,
   "reasons": [
    "c2_server",
    "c2_download",
@@ -15,65 +13,7 @@
    "scanning"
   ],
   "earlier_reasons": [],
-  "spoofable": false,
-  "shared_exit": false,
-  "window": {
-   "hours": 744,
-   "from": "2026-11-16T10:00:00Z",
-   "to": "2026-12-17T10:00:00Z",
-   "basis": "cti"
-  },
-  "first_seen": "2026-12-02T18:00:00Z",
-  "last_seen": "2026-12-07T12:00:00Z",
   "valid_until": "2027-01-01T19:00:00Z",
-  "observations": {
-   "scanner": {
-    "tcp": 4,
-    "udp": 0
-   },
-   "heartbeat": 0,
-   "c2_client": 2,
-   "c2_server": 1,
-   "active_hours": 2
-  },
-  "known_scanner": false,
-  "ai_crawler": false,
-  "web_crawler": false,
-  "country": "KZ",
-  "asn": {
-   "number": 9198,
-   "name": "JSC Kazakhtelecom"
-  },
-  "hostname": "178.88.38.6.dynamic.telecom.kz",
-  "usage": {
-   "type": "isp",
-   "confidence": "high"
-  },
-  "known_networks": [],
-  "vpn": null,
-  "known_bots": [],
-  "c2": {
-   "role": "both",
-   "downloads_from": [
-    "81.183.135.81",
-    "178.88.38.6"
-   ],
-   "botnet_ids": [
-    "673ea836-bebc-5b0d-952d-b542418afa11",
-    "4aee443c-13de-54d8-be0b-703312cb6eb4"
-   ],
-   "botnet_ids_total": 2,
-   "samples": []
-  },
-  "ports": [
-   {
-    "port": 23,
-    "transport": "tcp",
-    "events": 4,
-    "last_seen": "2026-12-07T12:00:00Z"
-   }
-  ],
-  "cves": [],
   "tags": [
    {
     "name": "busybox_dropper",
@@ -97,63 +37,6 @@
     "last_seen": "2026-12-07T12:00:00Z"
    }
   ],
-  "sent": {
-   "paths": [],
-   "user_agents": [],
-   "usernames": [
-    {
-     "value": "root",
-     "events": 2,
-     "last_seen": "2026-12-07T12:00:00Z"
-    }
-   ],
-   "commands": []
-  },
-  "fingerprints": {
-   "ja4": [],
-   "hassh": []
-  },
-  "protocols": [
-   {
-    "name": "telnet",
-    "events": 4,
-    "last_seen": "2026-12-07T12:00:00Z"
-   }
-  ],
-  "scanner_projects": [],
-  "oast_callback": [],
-  "targets": {
-   "countries": [
-    {
-     "country": "ES",
-     "events": 2
-    }
-   ],
-   "industries": [
-    {
-     "industry": "iot",
-     "events": 1
-    },
-    {
-     "industry": "ot_ics",
-     "events": 1
-    },
-    {
-     "industry": "telecom",
-     "events": 1
-    }
-   ]
-  },
-  "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=178.88.38.6",
-  "as_of": {
-   "lookup_snapshot": "2026-12-17T10:00:00Z",
-   "feed_generation": {
-    "snapshot_at": "2026-12-17T10:00:00Z",
-    "sequence": 2112
-   }
-  },
-  "counted": true,
-  "in_your_feeds": [],
-  "feeds_unavailable": []
+  "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=192.0.2.20"
  }
 }

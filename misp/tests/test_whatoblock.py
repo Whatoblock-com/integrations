@@ -1,4 +1,8 @@
+import io
 import json
+import threading
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,20 +16,42 @@ try:
 except ImportError:
     from misp_modules.modules.expansion import whatoblock
 
+# Answers recorded from the API in December 2026. The addresses of malicious and suspicious hosts are replaced
+# with documentation addresses (RFC 5737, RFC 3849) and the fields the module does not read are left out.
 FIXTURES = Path(__file__).parent / "fixtures" / "whatoblock"
 KEY = "test-key-0000"
 
 
-def recorded(name):
-    record = json.loads((FIXTURES / name).read_text())
+@pytest.fixture(autouse=True)
+def no_held_keys():
+    whatoblock.held_keys.clear()
+    yield
+    whatoblock.held_keys.clear()
+
+
+@pytest.fixture(autouse=True)
+def fixed_now():
+    # The recorded answers are from December 2026; valid_until is compared with this time.
+    with patch.object(whatoblock, "utc_now", return_value=datetime(2026, 12, 22, 12, tzinfo=timezone.utc)):
+        yield
+
+
+def make_response(status, content, headers=None):
     response = requests.Response()
-    response.status_code = record["status"]
-    response.headers = CaseInsensitiveDict(record["headers"])
-    response._content = json.dumps(record["body"]).encode()
+    response.status_code = status
+    response.headers = CaseInsensitiveDict(headers or {})
+    response.raw = io.BytesIO(content)
     return response
 
 
-def query(value="222.140.182.96", attribute_type="ip-src", taxonomy_tags=None, **extra):
+def recorded(name, **changes):
+    record = json.loads((FIXTURES / name).read_text())
+    body = record["body"]
+    body.update(changes)
+    return make_response(record["status"], json.dumps(body).encode(), record["headers"])
+
+
+def query(value="192.0.2.10", attribute_type="ip-src", taxonomy_tags=None, **extra):
     config = {"api_key": KEY}
     if taxonomy_tags is not None:
         config["taxonomy_tags"] = taxonomy_tags
@@ -70,19 +96,23 @@ def test_discovery():
 def test_request_sends_the_key_in_a_header():
     _, get, _ = run("malicious-c2-server.json")
     (url,), kwargs = get.call_args
-    assert url == "https://api.whatoblock.com/v1/ip/222.140.182.96"
+    assert url == "https://api.whatoblock.com/v1/ip/192.0.2.10"
     assert KEY not in url
     assert kwargs["headers"]["X-API-Key"] == KEY
-    assert kwargs["headers"]["User-Agent"] == "whatoblock-misp/1.1"
+    assert kwargs["headers"]["User-Agent"] == "whatoblock-misp/1.2"
     assert kwargs["headers"]["Idempotency-Key"]
-    # The module stops a second before the timeout MISP sends (10 seconds when it sends none).
-    assert kwargs["timeout"] <= 9
+    assert kwargs["allow_redirects"] is False
+    assert kwargs["stream"] is True
+    # A short connect, and the module stops a second before the timeout MISP sends (10 seconds when it sends none).
+    connect, read = kwargs["timeout"]
+    assert connect == whatoblock.CONNECT_TIMEOUT
+    assert read <= 9
 
 
 def test_malicious_c2_server():
     result, _, _ = run("malicious-c2-server.json")
     row = address_row(result)
-    assert row["types"] == ["ip-src"] and row["values"] == ["222.140.182.96"]
+    assert row["types"] == ["ip-src"] and row["values"] == ["192.0.2.10"]
     assert row["tags"] == [
         'whatoblock:verdict="malicious"',
         'whatoblock:reason="c2_server"',
@@ -94,11 +124,10 @@ def test_malicious_c2_server():
     assert 'whatoblock:verdict="suspicious"' in row["remove_tags"]
     assert not any(tag.startswith(("ioc:", "rsit:", "tor:", "false-positive:")) for tag in row["remove_tags"])
     [text] = rows_of(result, "text")
-    assert text["values"] == [
-        "222.140.182.96 malicious until 2027-01-05T02:00:00Z: c2_server, malicious_behaviour, scanning"
-    ]
+    assert text["values"] == ["192.0.2.10 malicious: c2_server, malicious_behaviour, scanning"]
+    assert text["comment"] == "whatoblock IP Intelligence, valid until 2027-01-05T02:00:00Z"
     [link] = rows_of(result, "link")
-    assert link["values"] == ["https://whatoblock.com/tcp-udp-scanner/ip?q=222.140.182.96"]
+    assert link["values"] == ["https://whatoblock.com/tcp-udp-scanner/ip?q=192.0.2.10"]
     assert "tags" not in text and "tags" not in link
 
 
@@ -128,7 +157,7 @@ def test_malicious_c2_download():
 
 
 def test_suspicious_malicious_earlier_is_context_only():
-    result, _, _ = run("suspicious-malicious-earlier.json", taxonomy_tags="true")
+    result, _, _ = run("suspicious-malicious-earlier.json", value="198.51.100.30", taxonomy_tags="true")
     row = address_row(result)
     assert row["tags"] == [
         'whatoblock:verdict="suspicious"',
@@ -142,8 +171,7 @@ def test_suspicious_malicious_earlier_is_context_only():
     assert 'rsit:malicious-code="infected-system"' in row["remove_tags"]
     [text] = rows_of(result, "text")
     assert text["values"] == [
-        "136.158.30.165 suspicious until 2026-12-15T01:00:00Z: malicious_earlier, scanning;"
-        " earlier c2_download, malicious_behaviour"
+        "198.51.100.30 suspicious: malicious_earlier, scanning; earlier c2_download, malicious_behaviour"
     ]
 
 
@@ -155,7 +183,7 @@ def test_suspicious_exploit_attempt():
 
 
 def test_suspicious_tor_exit():
-    result, _, _ = run("suspicious-tor-exit.json", value="23.191.200.64", taxonomy_tags="true")
+    result, _, _ = run("suspicious-tor-exit.json", value="203.0.113.50", taxonomy_tags="true")
     tags = address_row(result)["tags"]
     assert 'tor:tor-relay-type="exit-relay"' in tags
     assert 'whatoblock:reason="tor_exit"' in tags
@@ -163,10 +191,10 @@ def test_suspicious_tor_exit():
 
 
 def test_ipv6_without_evidence_url():
-    result, get, _ = run("suspicious-ipv6.json", value="2605:a140:2087:4287::1", attribute_type="ip-dst")
-    assert get.call_args.args[0].endswith("/v1/ip/2605:a140:2087:4287::1")
+    result, get, _ = run("suspicious-ipv6.json", value="2001:db8:4287::1", attribute_type="ip-dst")
+    assert get.call_args.args[0].endswith("/v1/ip/2001:db8:4287::1")
     assert rows_of(result, "link") == []
-    assert address_row(result)["values"] == ["2605:a140:2087:4287::1"]
+    assert address_row(result)["values"] == ["2001:db8:4287::1"]
     assert 'whatoblock:verdict="suspicious"' in address_row(result)["tags"]
 
 
@@ -248,20 +276,16 @@ def test_taxonomy_holds_every_whatoblock_tag():
 
 
 def test_address_with_port():
-    result, get, _ = run("malicious-c2-server.json", value="222.140.182.96|23", attribute_type="ip-dst|port")
-    assert get.call_args.args[0].endswith("/v1/ip/222.140.182.96")
+    result, get, _ = run("malicious-c2-server.json", value="192.0.2.10|23", attribute_type="ip-dst|port")
+    assert get.call_args.args[0].endswith("/v1/ip/192.0.2.10")
     row = address_row(result)
-    assert row["types"] == ["ip-dst|port"] and row["values"] == ["222.140.182.96|23"]
+    assert row["types"] == ["ip-dst|port"] and row["values"] == ["192.0.2.10|23"]
 
 
 def test_unknown_reason_is_not_tagged():
-    record = json.loads((FIXTURES / "suspicious-malicious-earlier.json").read_text())
-    record["body"]["reasons"].append("new_reason")
-    response = requests.Response()
-    response.status_code = 200
-    response._content = json.dumps(record["body"]).encode()
+    response = recorded("suspicious-malicious-earlier.json", reasons=["malicious_earlier", "scanning", "new_reason"])
     with patch.object(whatoblock.requests, "get", return_value=response):
-        result = whatoblock.handler(query(value="136.158.30.165"))
+        result = whatoblock.handler(query(value="198.51.100.30"))
     assert not any("new_reason" in tag for tag in address_row(result)["tags"])
     assert "new_reason" in rows_of(result, "text")[0]["values"][0]
 
@@ -344,7 +368,9 @@ def test_timeout_is_not_retried(error):
     with patch.object(whatoblock.requests, "get", side_effect=error) as get:
         result = whatoblock.handler(query(timeout=30))
     assert get.call_count == 1
-    assert get.call_args.kwargs["timeout"] == pytest.approx(29, abs=0.5)
+    connect, read = get.call_args.kwargs["timeout"]
+    assert connect == whatoblock.CONNECT_TIMEOUT
+    assert read == pytest.approx(29, abs=0.5)
     assert result == {"error": "whatoblock API did not answer in time"}
 
 
@@ -357,9 +383,17 @@ def test_connection_error_without_time_left_is_not_retried():
 
 @pytest.mark.parametrize("status", [500, 502, 504, 520, 522, 524])
 def test_server_error_without_json_is_unavailable(status):
-    failed = requests.Response()
-    failed.status_code = status
-    failed._content = b"<html>error</html>"
+    # Without Retry-After the API asks for a backoff of about 30 seconds, more than the module has: no retry.
+    with (
+        patch.object(whatoblock.requests, "get", return_value=make_response(status, b"<html>error</html>")) as get,
+        patch.object(whatoblock.time, "sleep") as sleep,
+    ):
+        assert whatoblock.handler(query()) == {"error": f"whatoblock API {status} unavailable"}
+    get.assert_called_once()
+    sleep.assert_not_called()
+
+    # With a Retry-After that fits, it is tried once more.
+    failed = make_response(status, b"<html>error</html>", {"Retry-After": "1"})
     with (
         patch.object(whatoblock.requests, "get", side_effect=[failed, recorded("not-seen.json")]) as get,
         patch.object(whatoblock.time, "sleep") as sleep,
@@ -369,32 +403,180 @@ def test_server_error_without_json_is_unavailable(status):
     sleep.assert_called_once_with(1)
     assert "results" in result
 
-    with (
-        patch.object(whatoblock.requests, "get", return_value=failed),
-        patch.object(whatoblock.time, "sleep"),
-    ):
-        assert whatoblock.handler(query()) == {"error": f"whatoblock API {status} unavailable"}
-
 
 def test_proxy_refusal_without_json():
-    refused = requests.Response()
-    refused.status_code = 407
-    refused._content = b"<html>proxy authentication required</html>"
+    refused = make_response(407, b"<html>proxy authentication required</html>")
     with patch.object(whatoblock.requests, "get", return_value=refused) as get:
         assert whatoblock.handler(query()) == {"error": "whatoblock API 407"}
     get.assert_called_once()
 
 
-@pytest.mark.parametrize(
-    "content",
-    [b"<html>gateway</html>", b'{"ip": "222.140.182.96", "verdict": "mal', b"[1, 2, 3]", b'{"verdict": "unknown"}'],
-)
+@pytest.mark.parametrize("content", [b"[1, 2, 3]", b'{"verdict": "unknown"}', b'{"ip": "192.0.2.10"}'])
 def test_answer_without_verdict_is_an_error(content):
-    response = requests.Response()
-    response.status_code = 200
-    response._content = content
-    with patch.object(whatoblock.requests, "get", return_value=response):
+    with patch.object(whatoblock.requests, "get", return_value=make_response(200, content)):
         assert whatoblock.handler(query()) == {"error": "whatoblock API sent an answer without a verdict"}
+
+
+@pytest.mark.parametrize(
+    "content", [b"<html>gateway</html>", b'{"ip": "192.0.2.10", "verdict": "mal', b"", b"\xff\xfe"]
+)
+def test_answer_that_is_not_json_is_malformed(content):
+    with patch.object(whatoblock.requests, "get", return_value=make_response(200, content)):
+        assert whatoblock.handler(query()) == {"error": "whatoblock API sent a malformed answer"}
+
+
+@pytest.mark.parametrize("valid_until", ["2026-12-15T01:00:00Z", "2026-12-22T12:00:00Z", "soon", "2027-01-05T02:00:00"])
+def test_no_valid_until_once_it_has_passed(valid_until):
+    # An answer is served until the next snapshot, so its valid_until can lie in the past; unreadable ones are left out.
+    later = recorded("malicious-c2-server.json", valid_until=valid_until)
+    with patch.object(whatoblock.requests, "get", return_value=later):
+        [text] = rows_of(whatoblock.handler(query()), "text")
+    assert text["comment"] == "whatoblock IP Intelligence"
+
+
+@pytest.mark.parametrize("key", ["test-key-\u2019", "test-key-\u00e9", "test\nkey", "test-key-\x7f"])
+def test_key_with_impossible_characters_makes_no_request(key):
+    request = json.loads(query())
+    request["config"]["api_key"] = key
+    with patch.object(whatoblock.requests, "get") as get:
+        result = whatoblock.handler(json.dumps(request))
+    get.assert_not_called()
+    assert result == {"error": "The whatoblock API key holds characters no key has. Copy it again from your profile."}
+
+
+def test_401_without_json_holds_the_key():
+    # A proxy on the way may answer 401 without the API's JSON body: the key is held all the same.
+    with patch.object(whatoblock.requests, "get", return_value=make_response(401, b"<html>401</html>")) as get:
+        first = whatoblock.handler(query())
+        second = whatoblock.handler(query())
+    get.assert_called_once()
+    assert first == {"error": "whatoblock API 401"}
+    assert second == {"error": "whatoblock API 401 (answer to an earlier lookup with this key, no request sent)"}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"reasons": [1, 2]},
+        {"reasons": "scanning"},
+        {"reasons": {"c2_server": True}},
+        {"earlier_reasons": [None]},
+        {"valid_until": 1767225600},
+        {"evidence_url": ["https://example.org"]},
+        {"tags": 5},
+    ],
+)
+def test_malformed_answer_is_an_error(changes):
+    with patch.object(whatoblock.requests, "get", return_value=recorded("malicious-c2-server.json", **changes)):
+        assert whatoblock.handler(query(taxonomy_tags="true")) == {"error": "whatoblock API sent a malformed answer"}
+
+
+def test_answer_without_ip_uses_the_queried_address():
+    record = json.loads((FIXTURES / "malicious-c2-server.json").read_text())["body"]
+    del record["ip"]
+    with patch.object(whatoblock.requests, "get", return_value=make_response(200, json.dumps(record).encode())):
+        result = whatoblock.handler(query(value="192.0.2.10|443", attribute_type="ip-dst|port"))
+    assert rows_of(result, "text")[0]["values"][0].startswith("192.0.2.10 malicious: ")
+    assert rows_of(result, "link")[0]["comment"] == "whatoblock evidence for 192.0.2.10"
+    assert address_row(result)["values"] == ["192.0.2.10|443"]
+
+
+def test_odd_behaviour_tags_are_skipped():
+    tags = ["login_bruteforce", {"name": ["login_bruteforce"]}, {"name": None}, {"name": "login_bruteforce"}]
+    with patch.object(whatoblock.requests, "get", return_value=recorded("malicious-c2-server.json", tags=tags)):
+        result = whatoblock.handler(query(taxonomy_tags="true"))
+    assert 'rsit:intrusion-attempts="brute-force"' in address_row(result)["tags"]
+
+
+@pytest.mark.parametrize("url", ["javascript:alert(1)", "http://whatoblock.com/tcp-udp-scanner/ip?q=192.0.2.10", ""])
+def test_evidence_url_must_be_https(url):
+    with patch.object(whatoblock.requests, "get", return_value=recorded("malicious-c2-server.json", evidence_url=url)):
+        result = whatoblock.handler(query())
+    assert rows_of(result, "link") == []
+    assert len(rows_of(result, "text")) == 1
+
+
+def test_text_attribute_holds_no_valid_until():
+    # A later answer with the same verdict and reasons gives the same text value, which MISP skips as a duplicate.
+    first, _, _ = run("malicious-c2-server.json")
+    later = recorded("malicious-c2-server.json", valid_until="2027-02-01T00:00:00Z")
+    with patch.object(whatoblock.requests, "get", return_value=later):
+        second = whatoblock.handler(query())
+    [first_text], [second_text] = rows_of(first, "text"), rows_of(second, "text")
+    assert first_text["values"] == second_text["values"]
+    assert "2027" not in first_text["values"][0]
+    assert second_text["comment"] == "whatoblock IP Intelligence, valid until 2027-02-01T00:00:00Z"
+    [known] = rows_of(run("known-service-allowlisted.json", value="1.1.1.1")[0], "text")
+    assert known["comment"] == "whatoblock IP Intelligence"
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+def test_redirect_is_not_followed(status):
+    sent = []
+
+    def send(adapter, request, **kwargs):
+        sent.append((request.url, request.headers.get("X-API-Key")))
+        response = make_response(status, b"", {"Location": "https://elsewhere.example/v1/ip/192.0.2.10"})
+        response.request, response.url = request, request.url
+        return response
+
+    # Patches the transport, so requests runs its own redirect handling.
+    with patch.object(requests.adapters.HTTPAdapter, "send", autospec=True, side_effect=send):
+        result = whatoblock.handler(query())
+    assert result == {"error": f"whatoblock API {status}: redirect not followed"}
+    assert sent == [("https://api.whatoblock.com/v1/ip/192.0.2.10", KEY)]
+
+
+def test_large_answer_is_refused():
+    big = json.dumps({"verdict": "not_seen", "padding": "x" * whatoblock.MAX_RESPONSE_BYTES}).encode()
+    with patch.object(whatoblock.requests, "get", return_value=make_response(200, big)):
+        assert whatoblock.handler(query()) == {"error": "whatoblock API sent an answer larger than 1 MiB"}
+    announced = make_response(200, b"{}", {"Content-Length": str(whatoblock.MAX_RESPONSE_BYTES + 1)})
+    with patch.object(whatoblock.requests, "get", return_value=announced):
+        assert whatoblock.handler(query()) == {"error": "whatoblock API sent an answer larger than 1 MiB"}
+
+
+def test_answer_just_under_the_cap_is_read():
+    body = recorded("not-seen.json").raw.read()
+    padded = body[:-1] + b"," + b'"padding": "' + b"x" * (whatoblock.MAX_RESPONSE_BYTES - len(body) - 16) + b'"}'
+    assert len(padded) <= whatoblock.MAX_RESPONSE_BYTES
+    with patch.object(whatoblock.requests, "get", return_value=make_response(200, padded)):
+        result = whatoblock.handler(query(value="193.0.14.129"))
+    assert address_row(result)["tags"] == ['whatoblock:verdict="not_seen"']
+
+
+def test_module_answers_in_time_whatever_the_network_does():
+    # A request that hangs past its own timeouts, such as a slow name lookup: the module still answers before MISP's
+    # timeout, here 2 seconds less the 1 second margin.
+    release = threading.Event()
+
+    def hang(*args, **kwargs):
+        release.wait(10)
+        return recorded("malicious-c2-server.json")
+
+    with patch.object(whatoblock.requests, "get", side_effect=hang):
+        started = time.monotonic()
+        result = whatoblock.handler(query(timeout=2))
+        took = time.monotonic() - started
+        release.set()
+    assert result == {"error": "whatoblock API did not answer in time"}
+    assert 0.9 < took < 1.5
+
+
+def test_slow_body_stops_at_the_deadline():
+    class Trickle(io.RawIOBase):
+        def readinto(self, buffer):
+            time.sleep(0.2)
+            buffer[0:1] = b" "
+            return 1
+
+    response = make_response(200, b"")
+    response.raw = Trickle()
+    started = time.monotonic()
+    with patch.object(whatoblock.requests, "get", return_value=response):
+        result = whatoblock.handler(query(timeout=2))
+    assert result == {"error": "whatoblock API did not answer in time"}
+    assert time.monotonic() - started < 1.5
 
 
 @pytest.mark.parametrize(
@@ -406,6 +588,7 @@ def test_answer_without_verdict_is_an_error(content):
         ({"ip-src": "1.2.3.999", "config": {"api_key": KEY}}, "Not an IP address: 1.2.3.999"),
         ({"ip-dst": "fe80::1%eth0", "config": {"api_key": KEY}}, "Not an IP address"),
         ({"ip-src|port": "not-an-ip|80", "config": {"api_key": KEY}}, "Not an IP address: not-an-ip"),
+        ({"ip-src": "192.0.2.0/24", "config": {"api_key": KEY}}, "Ranges are not looked up: 192.0.2.0/24"),
     ],
 )
 def test_bad_input_makes_no_request(request_body, message):
@@ -413,3 +596,33 @@ def test_bad_input_makes_no_request(request_body, message):
         result = whatoblock.handler(json.dumps(request_body))
     get.assert_not_called()
     assert result["error"].startswith(message)
+
+
+@pytest.mark.parametrize(
+    "fixture,hold",
+    [("error-unauthorized.json", 300), ("error-quota-exhausted.json", 900), ("error-rate-limited.json", 0)],
+)
+def test_refused_key_is_not_sent_again(fixture, hold):
+    # The API bans a client address after 20 refused keys in 5 minutes; an Enrich event job asks once per attribute.
+    first, get, _ = run(fixture, fixture)
+    with patch.object(whatoblock.requests, "get", side_effect=[recorded("not-seen.json")]) as again:
+        second = whatoblock.handler(query(value="193.0.14.129"))
+    if not hold:
+        assert get.call_count == 2 and again.call_count == 1 and "results" in second
+        return
+    assert get.call_count == 1
+    again.assert_not_called()
+    assert second == {"error": first["error"] + " (answer to an earlier lookup with this key, no request sent)"}
+    [(until, _)] = whatoblock.held_keys.values()
+    assert until - time.monotonic() == pytest.approx(hold, abs=2)
+    # Another key is sent at once, and the hold ends.
+    with patch.object(whatoblock.requests, "get", return_value=recorded("not-seen.json")) as other:
+        request = json.loads(query(value="193.0.14.129"))
+        request["config"]["api_key"] = "test-key-1111"
+        assert "results" in whatoblock.handler(json.dumps(request))
+    other.assert_called_once()
+    for digest in whatoblock.held_keys:
+        whatoblock.held_keys[digest] = (time.monotonic() - 1, "")
+    with patch.object(whatoblock.requests, "get", return_value=recorded("not-seen.json")) as later:
+        assert "results" in whatoblock.handler(query(value="193.0.14.129"))
+    later.assert_called_once()
