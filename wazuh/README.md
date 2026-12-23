@@ -83,8 +83,12 @@ was. The new alert carries the result under `data.whatoblock`: `lookup` (ok or f
 `country`, `asn`, `as_name`, `usage`, `tags`, `evidence_url`, `cached`, `error` for a failure, and
 `source` with the id, rule and description of the alert that was looked up.
 
-Private and reserved addresses are not looked up. An IPv4 address written as IPv6 (`::ffff:192.0.2.1`)
-is looked up as IPv4. Alerts without an address in the chosen fields are skipped.
+Addresses that are not globally routable are not looked up. The integration judges them by the same
+table as the API: private, shared, loopback, link local, multicast, reserved, benchmarking and
+documentation ranges, and IPv6 outside `2000::/3`. An IPv4 address written as IPv6
+(`::ffff:192.0.2.1`) is looked up as IPv4, and so is the IPv4 address inside a NAT64 (`64:ff9b::/96`),
+6to4 (`2002::/16`) or Teredo (`2001::/32`) address. An address with a zone (`fe80::1%eth0`) is skipped,
+as the API refuses it. Alerts without an address in the chosen fields are skipped.
 
 ### When a lookup fails
 
@@ -104,8 +108,9 @@ The alert of rule 101306 names the reason in `data.whatoblock.error`:
 | `invalid_ip` and other refusals | The API refused this address only | not paused |
 
 integratord runs one integration at a time and waits for it, so a slow lookup holds back every alert
-behind it. Each run ends within 20 seconds: the request timeout is the `<timeout>` of the integration
-(10 seconds by default), a connection
+behind it. Each run ends within 20 seconds, the answer read included: a lookup still running then is
+stopped and sent as `timeout`. Within that time the request timeout is the `<timeout>` of the
+integration (10 seconds by default), a connection
 that could not be made is tried once more, a late or broken answer is not asked for again (the API
 counts it all the same), and a `Retry-After` of up
 to 3 seconds is waited for once. During a pause, alerts are sent as not checked at once, without a
@@ -171,7 +176,7 @@ The list holds one line per address, `address:verdict`. IPv6 keys are quoted.
 | suspicious | While its `valid_until` lies ahead | 101311, level 7 |
 | known_service | For a day after the lookup | 101312, level 2, which quiets failed logins, web and attack alerts. Never applied to a successful login |
 | not_seen | Not listed | none |
-| not checked | The earlier line stays, the next run tries again | none |
+| not checked | The earlier line stays, the next run tries again, after an hour for `bad_response` | none |
 
 The rules apply to alerts of the groups `authentication_failed`, `authentication_success`, `web` and
 `attack`, and read the decoded field `srcip`. Change `<if_group>` and the `field` of `<list>` for other
@@ -280,6 +285,7 @@ xmllint --noout rules/*.xml ossec-integration.xml
 ```
 
 The tests run the scripts against sample alerts and answers recorded from the API on 17 December 2026,
-offline, with a real Unix socket in place of analysisd.
+offline, with a real Unix socket in place of analysisd. In the answers, the addresses are documentation
+addresses and the sample hashes are placeholders.
 The entries refused partway in `batch-quota-partway.json` follow the documented shape, as no
 recording of one exists.

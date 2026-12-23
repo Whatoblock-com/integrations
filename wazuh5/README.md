@@ -143,8 +143,14 @@ Answers come from the latest snapshot of the API, so a fresh answer's `valid_unt
 already. A malicious or suspicious answer whose `valid_until` has passed gets the tag
 `whatoblock:expired` and no finding. A failed lookup is written once, and the address is tried again on
 every run for a day. An answer that is not what the API sends is written as not checked
-(`bad_response`) and asked for again after an hour at the earliest. Private and reserved addresses are
-not looked up.
+(`bad_response`) and asked for again after an hour at the earliest.
+
+Addresses that are not globally routable are not looked up. The script judges them by the same table as
+the API: private, shared, loopback, link local, multicast, reserved, benchmarking and documentation
+ranges, and IPv6 outside `2000::/3`. An IPv4 address written as IPv6 (`::ffff:192.0.2.1`) is looked up
+as IPv4, and so is the IPv4 address inside a NAT64 (`64:ff9b::/96`), 6to4 (`2002::/16`) or Teredo
+(`2001::/32`) address. Two spellings of one address are looked up once. An address with a zone
+(`fe80::1%eth0`) is skipped, as the API refuses it.
 
 The findings go to `wazuh-findings-v5-security` and their event to `wazuh-events-v5-security`, with:
 
@@ -190,7 +196,7 @@ them. A run that changes no list promotes nothing. It prints a summary such as
 | suspicious | while its `valid_until` lies ahead | `whatoblock list: suspicious source 203.0.113.64` | medium |
 | known_service | for a day after the lookup | `whatoblock list: known service 198.51.100.11` | informational |
 | not_seen | no | none | |
-| not checked | the earlier entry stays, the next run tries again | | |
+| not checked | the earlier entry stays, the next run tries again, after an hour for `bad_response` | | |
 
 The rules match `source.ip` of the events in every `wazuh-events-v5-*` data stream but unclassified, and
 their findings go to the findings data stream of the event, next to the findings of the standard rules.
@@ -296,5 +302,6 @@ python3 -m venv .venv
 ```
 
 The tests run offline against API answers recorded on 17 December 2026 and against indexer answers
-recorded from Wazuh 5.0.0 the same day. The Content Manager is played by an in memory stand in that keeps
+recorded from Wazuh 5.0.0 the same day. In the API answers, the addresses are documentation addresses
+and the sample hashes are placeholders. The Content Manager is played by an in memory stand in that keeps
 the draft, test and custom spaces apart.

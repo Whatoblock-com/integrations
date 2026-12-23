@@ -1,11 +1,15 @@
 import fcntl
+import importlib.util
 import json
 
 import pytest
 from conftest import (
     API,
+    API_ROUTING,
     FIELDS_READ,
+    FIXTURES,
     INDEXER,
+    ROOT,
     WRONG_VALUES,
     answer_from,
     findings,
@@ -79,7 +83,7 @@ def test_writes_one_line_per_lookup(enrich, http, batch):
     assert enrich.run() == 0
     assert enrich.sent(2) == {"ips": ADDRESSES}
     assert http.calls[2].request.headers["X-API-Key"] == "test-key"
-    assert http.calls[2].request.headers["User-Agent"] == "whatoblock-wazuh5/1.1.1"
+    assert http.calls[2].request.headers["User-Agent"] == "whatoblock-wazuh5/1.1.2"
     lines = {line["ip"]: line for line in enrich.lines()}
     assert {ip: line["verdict"] for ip, line in lines.items()} == {
         "203.0.113.96": "malicious",
@@ -502,3 +506,144 @@ def test_listed_verdict_without_valid_until_is_not_checked(enrich, http, batch, 
     enrich.findings("203.0.113.96")
     assert enrich.run() == 2
     assert enrich.lines()[0]["error"] == "bad_response"
+
+
+@pytest.mark.parametrize(("value", "expected"), API_ROUTING)
+def test_addresses_are_judged_as_the_api_judges_them(value, expected):
+    """Without the test stand ins: the address the API would look up, or None."""
+    spec = importlib.util.spec_from_file_location(
+        "whatoblock_routing", ROOT / "whatoblock-wazuh5.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.address_to_ask(value) == expected
+
+
+NOT_LOOKED_UP = [
+    "224.0.0.251",
+    "ff02::1",
+    "64:ff9b::a00:1",
+    "::a00:1",
+    "4000::1",
+    "5f00::1",
+    "2002:a00:1::1",
+    "2001:db8:4287::1%eth0",
+]
+
+
+def test_addresses_the_api_does_not_look_up_are_not_sent(enrich, http, batch):
+    enrich.findings(*NOT_LOOKED_UP, "203.0.113.96")
+    http.add_callback("POST", API, callback=answer_from(batch))
+    assert enrich.run() == 0
+    assert enrich.sent(2) == {"ips": ["203.0.113.96"]}
+    assert [line["ip"] for line in enrich.lines()] == ["203.0.113.96"]
+
+
+@pytest.mark.parametrize(
+    "spellings",
+    [
+        ["::ffff:203.0.113.96"],
+        ["2002:cb00:7160::1", "64:ff9b::cb00:7160", "2001:0:4136:e378:8000:63bf:34ff:8e9f"],
+    ],
+)
+def test_spellings_of_one_address_are_sent_once(enrich, http, batch, clock, spellings, capsys):
+    """Before, the second spelling was answered in duplicates only and came out bad_response."""
+    enrich.findings("203.0.113.96", *spellings)
+    http.add_callback("POST", API, callback=answer_from(batch))
+    assert enrich.run() == 0
+    assert enrich.sent(2) == {"ips": ["203.0.113.96"]}
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["not_checked"] == 0 and summary["errors"] == []
+    (line,) = enrich.lines()
+    assert line["ip"] == "203.0.113.96" and line["verdict"] == "malicious"
+    state = json.loads(enrich.state.read_text())
+    assert set(state["addresses"]) == {"203.0.113.96", *spellings}
+    assert state["refused"] == {}
+
+
+def test_second_spelling_answered_in_duplicates_is_not_a_bad_response(module, batch):
+    entry = next(entry for entry in batch["results"] if entry["ip"] == "203.0.113.96")
+    body = {
+        "results": [dict(entry, input="::ffff:203.0.113.96")],
+        "errors": [],
+        "duplicates": [{"index": 1, "input": "203.0.113.96", "ip": "203.0.113.96"}],
+    }
+    found = module.entries_by_address(body)
+    assert found["::ffff:203.0.113.96"] is found["203.0.113.96"]
+    assert found["203.0.113.96"]["verdict"] == "malicious"
+
+
+NESTED = b"[" * 100000 + b"]" * 100000
+
+
+def test_deeply_nested_answer_is_held_and_the_state_saved(enrich, http, clock, capsys):
+    """Counted but unreadable: not sent again with a new key on the next run."""
+    enrich.findings("203.0.113.96")
+    http.post(API, body=NESTED, content_type="application/json")
+    assert enrich.run() == 2
+    assert "Traceback" not in capsys.readouterr().err
+    state = json.loads(enrich.state.read_text())
+    assert state["until"] == clock.now and "203.0.113.96" in state["refused"]
+    assert enrich.lines()[0]["error"] == "bad_response"
+    clock.now += 60
+    assert enrich.run() == 0
+    assert len(_api_calls(http)) == 1
+
+
+def test_deeply_nested_error_answer_is_retried_with_the_same_key(enrich, http, clock):
+    enrich.findings("203.0.113.96")
+    for _ in range(3):
+        http.post(API, status=503, headers={"Retry-After": "5"}, body=NESTED)
+    assert enrich.run() == 2
+    assert len({call.request.headers["Idempotency-Key"] for call in _api_calls(http)}) == 1
+    assert enrich.lines()[0]["error"] == "http_503"
+    assert "203.0.113.96" in json.loads(enrich.state.read_text())["pending"]
+
+
+@pytest.mark.parametrize(
+    "body", [{"code": 5}, {"code": ["x"]}, {"code": None, "error": {"a": 1}}, ["x"]]
+)
+def test_error_code_that_is_not_text_is_named_by_the_status(enrich, http, capsys, body):
+    enrich.findings("203.0.113.96")
+    http.post(API, status=400, json=body)
+    assert enrich.run() == 2
+    assert json.loads(capsys.readouterr().out)["errors"] == ["http_400"]
+    assert enrich.lines()[0]["error"] == "http_400"
+
+
+@pytest.mark.parametrize("value", ["-1", "-3600"])
+def test_negative_retry_after_backs_off(enrich, http, clock, value):
+    enrich.findings("203.0.113.96")
+    for _ in range(3):
+        http.post(API, status=503, headers={"Retry-After": value}, json={"code": "unavailable"})
+    assert enrich.run() == 2
+    assert clock.slept == [30, 30]
+    assert json.loads(enrich.state.read_text())["quota_until"] == 0
+
+
+def test_negative_retry_after_on_quota_exhausted_sets_no_reset(enrich, http, clock):
+    enrich.findings("203.0.113.96")
+    http.post(API, status=429, headers={"Retry-After": "-5"}, json={"code": "quota_exhausted"})
+    assert enrich.run() == 2
+    assert json.loads(enrich.state.read_text())["quota_until"] == 0
+
+
+@pytest.mark.parametrize("body", [NESTED, b"not json"])
+def test_indexer_answer_that_is_not_json_is_an_indexer_error(module, http, body):
+    http.get(f"{INDEXER}/x", body=body)
+    indexer = module.Indexer(INDEXER, ("user", "password"), True)
+    with pytest.raises(module.IndexerError):
+        indexer.request("GET", "/x")
+
+
+def test_sample_hashes_in_the_fixtures_are_placeholders():
+    """The recorded answers named real samples: the fixtures keep placeholder hashes only."""
+    samples = []
+    for path in sorted((FIXTURES / "api").glob("*.json")):
+        body = json.loads(path.read_text())
+        for entry in body.get("results", [body]):
+            samples += ((entry.get("c2") or {}).get("samples")) or []
+    assert samples
+    for sample in samples:
+        for key in ("sha256", "md5", "sha1"):
+            assert len(set(sample[key])) == 1, (key, sample[key])

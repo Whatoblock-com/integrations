@@ -1,13 +1,26 @@
 import json
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socket import AF_UNIX, SOCK_DGRAM, socket
 
 import pytest
 import requests
-from conftest import FIELDS_READ, FIXTURES, ROOT, WRONG_VALUES, as_public, load_script, with_value
+from conftest import (
+    API_ROUTING,
+    FIELDS_READ,
+    FIXTURES,
+    ROOT,
+    WRONG_VALUES,
+    as_public,
+    load_script,
+    with_value,
+)
 
 API = "https://api.whatoblock.com/v1/ip/"
 KEY = "test-key-0123456789"
@@ -535,3 +548,175 @@ def test_listed_verdict_without_valid_until_is_a_bad_response(wazuh, api, answer
     api.get(API + "203.0.113.96", json=body)
     (message,) = wazuh.run("sshd-manager.json")
     assert event_of(message)[1]["whatoblock"]["error"] == "bad_response"
+
+
+@pytest.mark.parametrize(("value", "expected"), API_ROUTING)
+def test_addresses_are_judged_as_the_api_judges_them(value, expected):
+    """Without the test stand ins: the address the API would look up, or None for an address it
+    answers not_globally_routable or refuses."""
+    module = load_script(
+        "custom_whatoblock_routing", ROOT / "integrations" / "custom-whatoblock.py"
+    )
+    assert module.address_to_ask(value) == expected
+
+
+@pytest.mark.parametrize(
+    "srcip",
+    [
+        "224.0.0.251",
+        "239.255.255.250",
+        "ff02::1",
+        "64:ff9b::a00:1",
+        "64:ff9b::c000:201",
+        "::a00:1",
+        "4000::1",
+        "5f00::1",
+        "2002:a00:1::1",
+        "2001:0:4136:e378:8000:63bf:f5ff:fffe",
+        "2001:db8:4287::1%eth0",
+        "fe80::1%eth0",
+    ],
+)
+def test_addresses_the_api_does_not_look_up_are_not_sent(wazuh, api, srcip):
+    alert = json.loads((FIXTURES / "alerts" / "sshd-manager.json").read_text())
+    alert["data"]["srcip"] = srcip
+    assert wazuh.run(alert) == []
+    assert len(api.calls) == 0
+
+
+@pytest.mark.parametrize(
+    "srcip",
+    [
+        "64:ff9b::cb00:7160",
+        "2002:cb00:7160::1",
+        "2001:0:4136:e378:8000:63bf:34ff:8e9f",
+        "::ffff:203.0.113.96",
+    ],
+)
+def test_embedded_ipv4_is_looked_up_as_ipv4(wazuh, api, answer, srcip):
+    """NAT64, 6to4 and Teredo addresses carry 203.0.113.96, which the API answers for."""
+    api.get(API + "203.0.113.96", json=answer("203.0.113.96.json"))
+    alert = json.loads((FIXTURES / "alerts" / "sshd-manager.json").read_text())
+    alert["data"]["srcip"] = srcip
+    (message,) = wazuh.run(alert)
+    assert api.calls[0].request.url == API + "203.0.113.96"
+    assert event_of(message)[1]["whatoblock"]["verdict"] == "malicious"
+
+
+NESTED = b"[" * 100000 + b"]" * 100000
+
+
+def test_deeply_nested_answer_is_a_bad_response_held_for_an_hour(wazuh, api, clock):
+    api.get(API + "203.0.113.96", body=NESTED, content_type="application/json")
+    (first,) = wazuh.run("sshd-manager.json")
+    assert event_of(first)[1]["whatoblock"]["error"] == "bad_response"
+    clock.now += 60
+    (second,) = wazuh.run("sshd-manager.json")
+    assert len(api.calls) == 1
+    assert event_of(second)[1]["whatoblock"]["cached"] is True
+
+
+def test_deeply_nested_error_answer_is_a_server_error(wazuh, api, clock):
+    api.get(API + "203.0.113.96", status=503, headers={"Retry-After": "30"}, body=NESTED)
+    (message,) = wazuh.run("sshd-manager.json")
+    assert len(api.calls) == 1
+    assert event_of(message)[1]["whatoblock"]["error"] == "http_503"
+
+
+def test_deeply_nested_alert_is_skipped(wazuh, api, tmp_path):
+    alert = tmp_path / "nested.alert"
+    alert.write_bytes(b'{"data": ' + NESTED + b"}")
+    wazuh.script.main(["custom-whatoblock.py", str(alert), "key", "", "", "", "10", "3"])
+    assert len(api.calls) == 0
+    assert "not JSON that can be read" in wazuh.log.read_text()
+
+
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        ({"code": 5}, "http_400"),
+        ({"code": ["invalid_ip"]}, "http_400"),
+        ({"code": {"x": 1}, "error": None}, "http_400"),
+        ({"code": "", "error": "invalid_ip"}, "invalid_ip"),
+        ({"code": ["x"], "error": "invalid_ip"}, "invalid_ip"),
+    ],
+)
+def test_error_code_that_is_not_text_is_named_by_the_status(wazuh, api, body, error):
+    api.get(API + "203.0.113.96", status=400, json=body)
+    (message,) = wazuh.run("sshd-manager.json")
+    assert event_of(message)[1]["whatoblock"]["error"] == error
+
+
+@pytest.mark.parametrize("value", ["-1", "-3600", "1.5", "soon"])
+def test_retry_after_that_cannot_be_used_is_not_waited_for(wazuh, api, clock, value):
+    api.get(
+        API + "203.0.113.96",
+        status=503,
+        headers={"Retry-After": value},
+        json={"error": "unavailable", "code": "unavailable"},
+    )
+    (message,) = wazuh.run("sshd-manager.json")
+    assert clock.slept == []
+    assert len(api.calls) == 1
+    assert event_of(message)[1]["whatoblock"]["error"] == "unavailable"
+
+
+class Drip(BaseHTTPRequestHandler):
+    """An API stand in whose answer arrives one byte every half second, so no read times out."""
+
+    def do_GET(self):
+        body = b'{"ip": "203.0.113.96"}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        for byte in body:
+            try:
+                self.wfile.write(bytes([byte]))
+                self.wfile.flush()
+            except OSError:
+                return
+            time.sleep(0.5)
+
+    def log_message(self, *args):
+        pass
+
+
+def test_answer_that_trickles_in_is_cut_off_at_the_deadline(tmp_path, monkeypatch):
+    module = load_script("custom_whatoblock_drip", ROOT / "integrations" / "custom-whatoblock.py")
+    monkeypatch.setattr(module, "is_public", as_public(module.is_public))
+    monkeypatch.setattr(module, "LOG_FILE", str(tmp_path / "integrations.log"))
+    monkeypatch.setattr(module, "DEADLINE_SECONDS", 3)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Drip)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    alert = json.loads((FIXTURES / "alerts" / "sshd-manager.json").read_text())
+    start = time.monotonic()
+    try:
+        event = module.enrich(
+            alert,
+            api_key="key",
+            url=f"http://127.0.0.1:{server.server_address[1]}",
+            fields=["data.srcip"],
+            timeout=2,
+            cache=None,
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert time.monotonic() - start < 4
+    assert event["whatoblock"]["error"] == "timeout"
+    assert signal.getsignal(signal.SIGALRM) == signal.SIG_DFL
+    assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+
+
+def test_sample_hashes_in_the_fixtures_are_placeholders():
+    """The recorded answers named real samples: the fixtures keep placeholder hashes only."""
+    samples = []
+    for path in sorted((FIXTURES / "api").glob("*.json")):
+        body = json.loads(path.read_text())
+        for entry in body.get("results", [body]):
+            samples += ((entry.get("c2") or {}).get("samples")) or []
+    assert samples
+    for sample in samples:
+        for key in ("sha256", "md5", "sha1"):
+            assert len(set(sample[key])) == 1, (key, sample[key])

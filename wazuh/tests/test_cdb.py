@@ -5,7 +5,16 @@ import os
 import time
 
 import pytest
-from conftest import FIELDS_READ, FIXTURES, ROOT, WRONG_VALUES, as_public, load_script, with_value
+from conftest import (
+    API_ROUTING,
+    FIELDS_READ,
+    FIXTURES,
+    ROOT,
+    WRONG_VALUES,
+    as_public,
+    load_script,
+    with_value,
+)
 
 API = "https://api.whatoblock.com/v1/ip"
 WAZUH_API = "https://localhost:55000"
@@ -14,7 +23,7 @@ WAZUH_API = "https://localhost:55000"
 @pytest.fixture
 def cdb(tmp_path, monkeypatch, clock, api):
     module = load_script("whatoblock_cdb", ROOT / "cdb" / "whatoblock-cdb.py")
-    monkeypatch.setattr(module, "is_global", as_public(module.is_global))
+    monkeypatch.setattr(module, "is_public", as_public(module.is_public))
     monkeypatch.setattr(module.time, "time", clock.time)
     monkeypatch.setattr(module.time, "sleep", clock.sleep)
     (tmp_path / "lists").mkdir()
@@ -282,6 +291,7 @@ def test_batches_are_paced(cdb, api, batch, clock):
     ['{"results": [', '{"error": "unexpected"}', "[]"],
 )
 def test_unexpected_answer_keeps_the_list(cdb, api, batch, clock, body):
+    """A 200 that cannot be used was counted: held for an hour, not sent again next run."""
     api.post(API, json=batch)
     cdb.add_alerts(*ADDRESSES)
     cdb.run()
@@ -291,7 +301,12 @@ def test_unexpected_answer_keeps_the_list(cdb, api, batch, clock, body):
     cdb.add_alerts("203.0.113.96")
     assert cdb.run() == 2
     assert cdb.list.read_text() == before
-    assert json.loads(cdb.state.read_text())["pending"] == ["203.0.113.96"]
+    state = json.loads(cdb.state.read_text())
+    assert state["pending"] == []
+    assert state["refused"] == {"203.0.113.96": clock.now}
+    cdb.add_alerts("203.0.113.96")
+    cdb.run()
+    assert len(api.calls) == 2
 
 
 def test_server_errors_are_retried_then_kept_for_the_next_run(cdb, api, clock):
@@ -375,7 +390,9 @@ def test_oversized_answer_is_a_bad_response(cdb, api, batch, monkeypatch):
     api.post(API, json=batch)
     cdb.add_alerts("203.0.113.96")
     assert cdb.run() == 2
-    assert json.loads(cdb.state.read_text())["pending"] == ["203.0.113.96"]
+    state = json.loads(cdb.state.read_text())
+    # Answered with 200, so counted: held for an hour.
+    assert state["pending"] == [] and "203.0.113.96" in state["refused"]
 
 
 def test_plain_http_api_url_is_refused(cdb, api):
@@ -515,3 +532,145 @@ def test_listed_verdict_without_valid_until_is_not_checked(cdb, api, batch, answ
     cdb.add_alerts("203.0.113.96")
     assert cdb.run() == 2
     assert list(json.loads(cdb.state.read_text())["refused"]) == ["203.0.113.96"]
+
+
+@pytest.mark.parametrize(("value", "expected"), API_ROUTING)
+def test_addresses_are_judged_as_the_api_judges_them(value, expected):
+    """Without the test stand ins: the address the API would look up, or None."""
+    module = load_script("whatoblock_cdb_routing", ROOT / "cdb" / "whatoblock-cdb.py")
+    assert module.address_to_ask(value) == expected
+
+
+NOT_LOOKED_UP = [
+    "224.0.0.251",
+    "ff02::1",
+    "64:ff9b::a00:1",
+    "::a00:1",
+    "4000::1",
+    "5f00::1",
+    "2002:a00:1::1",
+    "2001:db8:4287::1%eth0",
+]
+
+
+def test_addresses_the_api_does_not_look_up_are_not_sent(cdb, api, batch):
+    api.post(API, json=batch)
+    cdb.add_alerts(*NOT_LOOKED_UP, "203.0.113.96")
+    assert cdb.run() == 0
+    assert cdb.sent(0) == ["203.0.113.96"]
+    state = json.loads(cdb.state.read_text())
+    assert state["pending"] == [] and list(state["addresses"]) == ["203.0.113.96"]
+
+
+def test_scoped_address_pending_from_1_1_1_is_dropped(cdb, api, batch):
+    """1.1.1 sent scoped addresses, the API refused them and they stayed pending."""
+    cdb.state.write_text(
+        json.dumps(
+            {"alerts": {}, "addresses": {}, "pending": ["2001:db8:4287::1%eth0"], "refused": {}}
+        )
+    )
+    cdb.alerts.write_text("")
+    assert cdb.run() == 0
+    assert len(api.calls) == 0
+    assert json.loads(cdb.state.read_text())["pending"] == []
+
+
+def test_embedded_ipv4_is_sent_once_and_listed_as_each_alert_wrote_it(cdb, api, batch):
+    api.post(API, json=batch)
+    spellings = ["2002:cb00:7160::1", "64:ff9b::cb00:7160", "2001:0:4136:e378:8000:63bf:34ff:8e9f"]
+    cdb.add_alerts("203.0.113.96", *spellings)
+    cdb.run()
+    assert cdb.sent(0) == ["203.0.113.96"]
+    listed = cdb.list.read_text()
+    assert "203.0.113.96:malicious\n" in listed
+    for spelling in spellings:
+        assert f'"{spelling}":malicious\n' in listed
+
+
+def test_second_spelling_answered_in_duplicates_is_not_a_bad_response(cdb):
+    """The API answers another spelling of an address already in the batch in duplicates."""
+    entry = json.loads((FIXTURES / "api" / "203.0.113.96.json").read_text())
+    body = {
+        "results": [dict(entry, input="::ffff:203.0.113.96")],
+        "errors": [],
+        "duplicates": [{"index": 1, "input": "203.0.113.96", "ip": "203.0.113.96"}],
+    }
+    found = cdb.script.entries_by_address(body)
+    assert found["::ffff:203.0.113.96"] is found["203.0.113.96"]
+    assert found["203.0.113.96"]["verdict"] == "malicious"
+
+
+@pytest.mark.parametrize(
+    "duplicates",
+    [None, "x", [5], [{"input": "a"}], [{"input": "a", "ip": ["x"]}], [{"input": 1, "ip": "b"}]],
+)
+def test_odd_duplicates_are_ignored(cdb, duplicates):
+    assert cdb.script.entries_by_address({"results": [], "duplicates": duplicates}) == {}
+
+
+NESTED = b"[" * 100000 + b"]" * 100000
+
+
+def test_deeply_nested_answer_is_held_and_the_state_saved(cdb, api, clock):
+    """Counted but unreadable: not sent again with a new key on the next run."""
+    api.post(API, body=NESTED, content_type="application/json")
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() == 2
+    state = json.loads(cdb.state.read_text())
+    assert state["refused"] == {"203.0.113.96": clock.now}
+    assert state["alerts"]["offset"] == cdb.alerts.stat().st_size
+    clock.now += 600
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() == 0
+    assert len(api.calls) == 1
+
+
+def test_deeply_nested_error_answer_is_retried_with_the_same_key(cdb, api, clock):
+    for _ in range(3):
+        api.post(API, status=503, headers={"Retry-After": "5"}, body=NESTED)
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() == 2
+    assert len({call.request.headers["Idempotency-Key"] for call in api.calls}) == 1
+    assert json.loads(cdb.state.read_text())["pending"] == ["203.0.113.96"]
+
+
+def test_deeply_nested_alert_line_is_skipped(cdb, api, batch):
+    api.post(API, json=batch)
+    with cdb.alerts.open("ab") as f:
+        f.write(b'{"data": ' + NESTED + b"}\n")
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() == 0
+    assert cdb.sent(0) == ["203.0.113.96"]
+
+
+@pytest.mark.parametrize(
+    "body", [{"code": 5}, {"code": ["x"]}, {"code": None, "error": {"a": 1}}, ["x"]]
+)
+def test_error_code_that_is_not_text_is_named_by_the_status(cdb, api, capsys, body):
+    api.post(API, status=400, json=body)
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() == 2
+    assert json.loads(capsys.readouterr().out)["errors"] == ["http_400"]
+    assert json.loads(cdb.state.read_text())["pending"] == ["203.0.113.96"]
+
+
+@pytest.mark.parametrize("value", ["-1", "-3600"])
+def test_negative_retry_after_backs_off(cdb, api, clock, value):
+    for _ in range(3):
+        api.post(API, status=503, headers={"Retry-After": value}, json={"code": "unavailable"})
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run() == 2
+    assert clock.slept == [30, 30]
+    assert json.loads(cdb.state.read_text())["pending"] == ["203.0.113.96"]
+
+
+@pytest.mark.parametrize("body", [NESTED, b"[]", b'{"data": 5}', b"not json"])
+def test_unexpected_server_api_answer_is_a_failed_reload(cdb, api, batch, monkeypatch, body):
+    monkeypatch.setenv("WAZUH_API_USER", "user")
+    monkeypatch.setenv("WAZUH_API_PASSWORD", "password")
+    api.post(API, json=batch)
+    api.post(f"{WAZUH_API}/security/user/authenticate", body="token")
+    api.put(f"{WAZUH_API}/manager/analysisd/reload", body=body)
+    cdb.add_alerts("203.0.113.96")
+    assert cdb.run("--reload") == 1
+    assert json.loads(cdb.state.read_text())["reload_pending"] is True
