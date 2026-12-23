@@ -1,7 +1,7 @@
 {
   "v": "1",
   "id": "0b0b8a2e-4f6c-4c33-9d0e-7a1f3c5e9b21",
-  "rev": 1,
+  "rev": 2,
   "name": "whatoblock IP Intelligence",
   "summary": "Adds the whatoblock verdict of the source address to each message.",
   "description": "A lookup table that asks the whatoblock IP Intelligence API about one address at a time and keeps each answer for an hour, and a pipeline that sets the whatoblock_ fields on messages of the Default Stream from their source_ip field.",
@@ -11,8 +11,8 @@
   "parameters": [
     {
       "name": "API_KEY",
-      "title": "whatoblock API key",
-      "description": "An API key from your whatoblock profile. Graylog stores it in plain text in the adapter settings.",
+      "title": "whatoblock API key as a bearer token",
+      "description": "The word Bearer, a space, then an API key from your whatoblock profile. Graylog stores it in plain text in the adapter settings.",
       "type": "string"
     }
   ],
@@ -60,10 +60,10 @@
           },
           "user_agent": {
             "@type": "string",
-            "@value": "whatoblock-graylog/1.0"
+            "@value": "whatoblock-graylog/1.1"
           },
           "headers": {
-            "X-API-Key": {
+            "Authorization": {
               "@type": "parameter",
               "@value": "API_KEY"
             }
@@ -229,15 +229,15 @@
       "data": {
         "title": {
           "@type": "string",
-          "@value": "whatoblock suspicious expired"
+          "@value": "whatoblock expired"
         },
         "description": {
           "@type": "string",
-          "@value": "Marks a suspicious verdict whose valid_until has passed, which only a cached answer can have."
+          "@value": "Marks a malicious or suspicious verdict whose valid_until has passed when the message is processed."
         },
         "source": {
           "@type": "string",
-          "@value": "rule \"whatoblock suspicious expired\"\nwhen\n  to_string($message.whatoblock_verdict) == \"suspicious\" &&\n  parse_date(to_string($message.whatoblock_valid_until), \"yyyy-MM-dd'T'HH:mm:ssZZ\") < now()\nthen\n  set_field(\"whatoblock_expired\", true);\nend\n"
+          "@value": "rule \"whatoblock expired\"\nwhen\n  (to_string($message.whatoblock_verdict) == \"malicious\" || to_string($message.whatoblock_verdict) == \"suspicious\") &&\n  parse_date(to_string($message.whatoblock_valid_until), \"yyyy-MM-dd'T'HH:mm:ssZZ\") < now()\nthen\n  set_field(\"whatoblock_expired\", true);\nend\n"
         }
       },
       "constraints": [
@@ -265,7 +265,7 @@
         },
         "source": {
           "@type": "string",
-          "@value": "pipeline \"whatoblock\"\nstage 0 match either\n  rule \"whatoblock lookup\";\nstage 1 match either\n  rule \"whatoblock suspicious expired\";\nend\n"
+          "@value": "pipeline \"whatoblock\"\nstage 0 match either\n  rule \"whatoblock lookup\";\nstage 1 match either\n  rule \"whatoblock expired\";\nend\n"
         },
         "connected_streams": [
           {
