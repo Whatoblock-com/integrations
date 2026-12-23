@@ -221,8 +221,9 @@ they are.
   last change, and an enrichment cannot set `last_seen`. Keep `valid_until` from the text attribute's comment in
   mind, and enrich again: once the evidence is older than `valid_until` the API answers with a lower verdict and
   the tags follow.
-- A fresh answer's `valid_until` always lies ahead. Once the `valid_until` in the text attribute's comment has
-  passed, the tags are out of date until the next enrichment.
+- An answer's `valid_until` can lie in the past already: the API serves an answer until its next data update.
+  The text attribute's comment then names no `valid_until`. Once the `valid_until` in the comment has passed, the
+  tags are out of date until the next enrichment.
 - Hover: the module is not offered as a hover module, because every hover would count as a lookup.
 
 ## Troubleshooting
