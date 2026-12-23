@@ -2,14 +2,79 @@
   "workflow_as_code": false,
   "actions": [
     {
+      "app_name": "Shuffle Tools",
+      "app_version": "1.2.0",
+      "description": "Runs python with the data input. Any prints will be returned.",
+      "app_id": "87904a96-1215-4169-8ed2-94056080a961",
+      "errors": [],
+      "id": "5d3e1c0a-8b7f-4f2e-9c61-2a4b8e6f0d17",
+      "is_valid": true,
+      "sharing": true,
+      "label": "check_address",
+      "public": true,
+      "generated": false,
+      "large_image": "data:image/png;base64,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",
+      "environment": "Shuffle",
+      "name": "execute_python",
+      "parameters": [
+        {
+          "description": "The code to run. Can be a file ID from within Shuffle.",
+          "id": "",
+          "name": "code",
+          "example": "print(\"hello world\")",
+          "value": "import ipaddress\nimport json\n\n# The address to look up. For Suricata alerts write src_ip instead of srcip here and in the branch before.\nvalue = \"$exec.all_fields.data.srcip\"\n\n# Blocks that the API answers as not globally routable, from the IANA special purpose registries. The\n# most specific block that holds an address decides. IPv6 outside 2000::/3 is never routable.\nV4 = [(\"0.0.0.0/8\", 0), (\"10.0.0.0/8\", 0), (\"100.64.0.0/10\", 0), (\"127.0.0.0/8\", 0), (\"169.254.0.0/16\", 0),\n      (\"172.16.0.0/12\", 0), (\"192.0.0.0/24\", 0), (\"192.0.0.9/32\", 1), (\"192.0.0.10/32\", 1), (\"192.0.2.0/24\", 0),\n      (\"192.168.0.0/16\", 0), (\"198.18.0.0/15\", 0), (\"198.51.100.0/24\", 0), (\"203.0.113.0/24\", 0),\n      (\"224.0.0.0/4\", 0), (\"240.0.0.0/4\", 0), (\"255.255.255.255/32\", 0)]\nV6 = [(\"::/0\", 0), (\"64:ff9b::/96\", 1), (\"2000::/3\", 1), (\"2001::/23\", 0), (\"2001::/32\", 1), (\"2001:1::1/128\", 1),\n      (\"2001:1::2/128\", 1), (\"2001:1::3/128\", 1), (\"2001:2::/48\", 0), (\"2001:3::/32\", 1), (\"2001:4:112::/48\", 1),\n      (\"2001:10::/28\", 0), (\"2001:20::/28\", 1), (\"2001:30::/28\", 1), (\"2001:db8::/32\", 0), (\"3fff::/20\", 0)]\n\n\ndef routable(address):\n    blocks = [(ipaddress.ip_network(n), r) for n, r in (V4 if address.version == 4 else V6)]\n    for network, result in sorted(blocks, key=lambda b: -b[0].prefixlen):\n        if address in network:\n            return bool(result)\n    return True\n\n\ntry:\n    address = ipaddress.ip_address(value) if len(value) <= 45 and \"%\" not in value else None\nexcept ValueError:\n    address = None\nif address is None:\n    print(json.dumps({\"lookup\": \"no\", \"ip\": \"\", \"reason\": \"not a single address\"}))\nelse:\n    if address.version == 6 and address.ipv4_mapped:\n        address = address.ipv4_mapped\n    judged = address\n    # NAT64, 6to4 and Teredo addresses are judged by the IPv4 address inside, as the API does.\n    if address.version == 6:\n        if address in ipaddress.ip_network(\"64:ff9b::/96\"):\n            judged = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)\n        elif address.sixtofour:\n            judged = address.sixtofour\n        elif address.teredo:\n            judged = address.teredo[1]\n    if routable(judged):\n        print(json.dumps({\"lookup\": \"yes\", \"ip\": str(address), \"reason\": \"\"}))\n    else:\n        print(json.dumps({\"lookup\": \"no\", \"ip\": str(address), \"reason\": \"not globally routable\"}))\n",
+          "multiline": true,
+          "multiselect": false,
+          "options": null,
+          "action_field": "",
+          "variant": "",
+          "required": true,
+          "configuration": false,
+          "tags": null,
+          "schema": {
+            "type": "string"
+          },
+          "skip_multicheck": false,
+          "custom_value": false,
+          "value_replace": null,
+          "unique_toggled": false,
+          "error": "",
+          "hidden": false
+        }
+      ],
+      "execution_variable": {
+        "description": "",
+        "id": "",
+        "name": "",
+        "value": ""
+      },
+      "position": {
+        "x": -400.001,
+        "y": 0.001
+      },
+      "authentication_id": "",
+      "category": "",
+      "reference_url": "",
+      "sub_action": false,
+      "run_magic_output": false,
+      "run_magic_input": false,
+      "execution_delay": 0,
+      "category_label": null,
+      "suggestion": false,
+      "parent_controlled": false,
+      "source_workflow": "",
+      "source_execution": "",
+      "isStartNode": true
+    },
+    {
       "app_name": "Whatoblock_IP_Intelligence",
       "app_version": "1.1.0",
       "description": "\n\nhttps://api.whatoblock.com/v1/ip/{ip}",
-      "app_id": "9f43a4c6e7d92c24f34d829cabb32cc1",
+      "app_id": "754bb1540da11a9d4b33fa2723e33006",
       "errors": [],
       "id": "445a09cc-46f5-4f62-99d7-a695eabb46ab",
       "is_valid": true,
-      "isStartNode": true,
+      "isStartNode": false,
       "label": "lookup",
       "public": false,
       "generated": true,
@@ -141,7 +206,7 @@
           "id": "",
           "name": "ssl_verify",
           "example": "True",
-          "value": "",
+          "value": "True",
           "multiline": false,
           "multiselect": false,
           "options": [
@@ -219,7 +284,7 @@
           "id": "",
           "name": "ip",
           "example": "",
-          "value": "$exec.all_fields.data.srcip",
+          "value": "$check_address.message.ip",
           "multiline": false,
           "multiselect": false,
           "options": null,
@@ -748,7 +813,7 @@
           "id": "",
           "name": "call",
           "example": "REPEATING: Hello world",
-          "value": "{\n  \"decision\": \"not_checked\",\n  \"ip\": \"$exec.all_fields.data.srcip\",\n  \"status\": \"$lookup.status\",\n  \"error\": \"$lookup.body.code\",\n  \"message\": \"$lookup.body.message\",\n  \"retry_after\": \"$lookup.headers.retry-after\",\n  \"wazuh_alert_id\": \"$exec.all_fields.id\"\n}",
+          "value": "{\n  \"decision\": \"not_checked\",\n  \"ip\": \"$check_address.message.ip\",\n  \"status\": \"$lookup.status\",\n  \"error\": \"$lookup.body.code\",\n  \"message\": \"$lookup.body.message\",\n  \"retry_after\": \"$lookup.headers.Retry-After\",\n  \"wazuh_alert_id\": \"$exec.all_fields.id\"\n}",
           "multiline": true,
           "multiselect": false,
           "options": null,
@@ -794,7 +859,7 @@
   ],
   "branches": [
     {
-      "destination_id": "445a09cc-46f5-4f62-99d7-a695eabb46ab",
+      "destination_id": "5d3e1c0a-8b7f-4f2e-9c61-2a4b8e6f0d17",
       "id": "4b30124a-d25b-49e0-b887-87ba7b398d9b",
       "source_id": "c14f2b56-ff2a-4da4-a439-89d12c49b3e1",
       "label": "",
@@ -873,26 +938,14 @@
             "error": "",
             "hidden": false
           }
-        }
-      ],
-      "decorator": false,
-      "parent_controlled": false,
-      "source_parent": ""
-    },
-    {
-      "destination_id": "7a53fc78-4946-4c55-84e1-bc4a5ee105ca",
-      "id": "155a3f6b-a61c-4067-ab5a-59cfef0323cf",
-      "source_id": "445a09cc-46f5-4f62-99d7-a695eabb46ab",
-      "label": "",
-      "has_errors": false,
-      "conditions": [
+        },
         {
           "source": {
             "description": "",
-            "id": "d34fd1c5-7f4e-490e-9baa-6513cd384db8",
+            "id": "6dd5887b-7dd0-5dc0-98ab-00312529bdc7",
             "name": "source",
             "example": "",
-            "value": "$lookup.status",
+            "value": "$exec.all_fields.data.srcip",
             "multiline": false,
             "multiselect": false,
             "options": null,
@@ -913,7 +966,93 @@
           },
           "condition": {
             "description": "",
-            "id": "dfe35317-6149-445d-935f-7c139aeb72ad",
+            "id": "2821544a-7267-59d0-8a1e-0d6d229b6c4e",
+            "name": "condition",
+            "example": "",
+            "value": "matches regex",
+            "multiline": false,
+            "multiselect": false,
+            "options": null,
+            "action_field": "",
+            "variant": "STATIC_VALUE",
+            "required": false,
+            "configuration": false,
+            "tags": null,
+            "schema": {
+              "type": ""
+            },
+            "skip_multicheck": false,
+            "custom_value": false,
+            "value_replace": null,
+            "unique_toggled": false,
+            "error": "",
+            "hidden": false
+          },
+          "destination": {
+            "description": "",
+            "id": "9a588c46-8fe7-515e-bc12-1e6669c3361c",
+            "name": "destination",
+            "example": "",
+            "value": "^[0-9A-Fa-f:.]{2,45}$",
+            "multiline": false,
+            "multiselect": false,
+            "options": null,
+            "action_field": "",
+            "variant": "STATIC_VALUE",
+            "required": false,
+            "configuration": false,
+            "tags": null,
+            "schema": {
+              "type": ""
+            },
+            "skip_multicheck": false,
+            "custom_value": false,
+            "value_replace": null,
+            "unique_toggled": false,
+            "error": "",
+            "hidden": false
+          }
+        }
+      ],
+      "decorator": false,
+      "parent_controlled": false,
+      "source_parent": ""
+    },
+    {
+      "destination_id": "445a09cc-46f5-4f62-99d7-a695eabb46ab",
+      "id": "0e6f2a91-3c4d-4b5a-8e7f-9a1b2c3d4e5f",
+      "source_id": "5d3e1c0a-8b7f-4f2e-9c61-2a4b8e6f0d17",
+      "label": "",
+      "has_errors": false,
+      "conditions": [
+        {
+          "source": {
+            "description": "",
+            "id": "d7eb4e20-48b8-59e0-85da-06ad7fb192ad",
+            "name": "source",
+            "example": "",
+            "value": "$check_address.message.lookup",
+            "multiline": false,
+            "multiselect": false,
+            "options": null,
+            "action_field": "",
+            "variant": "STATIC_VALUE",
+            "required": false,
+            "configuration": false,
+            "tags": null,
+            "schema": {
+              "type": ""
+            },
+            "skip_multicheck": false,
+            "custom_value": false,
+            "value_replace": null,
+            "unique_toggled": false,
+            "error": "",
+            "hidden": false
+          },
+          "condition": {
+            "description": "",
+            "id": "e05b7ebb-1b44-5c32-8323-b9c2401114b5",
             "name": "condition",
             "example": "",
             "value": "equals",
@@ -937,10 +1076,96 @@
           },
           "destination": {
             "description": "",
-            "id": "2822a335-4283-4577-9408-aa0100763b85",
+            "id": "c9121fe0-8e96-5f53-a477-beccde86303e",
             "name": "destination",
             "example": "",
-            "value": "200",
+            "value": "yes",
+            "multiline": false,
+            "multiselect": false,
+            "options": null,
+            "action_field": "",
+            "variant": "STATIC_VALUE",
+            "required": false,
+            "configuration": false,
+            "tags": null,
+            "schema": {
+              "type": ""
+            },
+            "skip_multicheck": false,
+            "custom_value": false,
+            "value_replace": null,
+            "unique_toggled": false,
+            "error": "",
+            "hidden": false
+          }
+        }
+      ],
+      "decorator": false,
+      "parent_controlled": false,
+      "source_parent": ""
+    },
+    {
+      "destination_id": "7a53fc78-4946-4c55-84e1-bc4a5ee105ca",
+      "id": "155a3f6b-a61c-4067-ab5a-59cfef0323cf",
+      "source_id": "445a09cc-46f5-4f62-99d7-a695eabb46ab",
+      "label": "",
+      "has_errors": false,
+      "conditions": [
+        {
+          "source": {
+            "description": "",
+            "id": "d77517ac-ba37-586b-9ee8-d51db44c2f51",
+            "name": "source",
+            "example": "",
+            "value": "$lookup.status $lookup.url",
+            "multiline": false,
+            "multiselect": false,
+            "options": null,
+            "action_field": "",
+            "variant": "STATIC_VALUE",
+            "required": false,
+            "configuration": false,
+            "tags": null,
+            "schema": {
+              "type": ""
+            },
+            "skip_multicheck": false,
+            "custom_value": false,
+            "value_replace": null,
+            "unique_toggled": false,
+            "error": "",
+            "hidden": false
+          },
+          "condition": {
+            "description": "",
+            "id": "f7425d3d-a5ef-54c8-b014-ff261759e48c",
+            "name": "condition",
+            "example": "",
+            "value": "matches regex",
+            "multiline": false,
+            "multiselect": false,
+            "options": null,
+            "action_field": "",
+            "variant": "STATIC_VALUE",
+            "required": false,
+            "configuration": false,
+            "tags": null,
+            "schema": {
+              "type": ""
+            },
+            "skip_multicheck": false,
+            "custom_value": false,
+            "value_replace": null,
+            "unique_toggled": false,
+            "error": "",
+            "hidden": false
+          },
+          "destination": {
+            "description": "",
+            "id": "d9fcffe7-9569-5530-9703-9fd6609f63f8",
+            "name": "destination",
+            "example": "",
+            "value": "^200 https://api\\.whatoblock\\.com/v1/ip/",
             "multiline": false,
             "multiselect": false,
             "options": null,
@@ -1049,10 +1274,10 @@
         {
           "source": {
             "description": "",
-            "id": "d34fd1c5-7f4e-490e-9baa-6513cd384db8",
+            "id": "43c5ca14-e2fe-5259-aef0-b7cf5161c13e",
             "name": "source",
             "example": "",
-            "value": "$lookup.status",
+            "value": "$lookup.status $lookup.url",
             "multiline": false,
             "multiselect": false,
             "options": null,
@@ -1073,10 +1298,10 @@
           },
           "condition": {
             "description": "",
-            "id": "dfe35317-6149-445d-935f-7c139aeb72ad",
+            "id": "58c72c95-3e95-593b-b165-05a2d68bd1da",
             "name": "condition",
             "example": "",
-            "value": "equals",
+            "value": "matches regex",
             "multiline": false,
             "multiselect": false,
             "options": null,
@@ -1097,10 +1322,10 @@
           },
           "destination": {
             "description": "",
-            "id": "2822a335-4283-4577-9408-aa0100763b85",
+            "id": "95792fb2-526c-5304-8ed6-b96751496102",
             "name": "destination",
             "example": "",
-            "value": "200",
+            "value": "^200 https://api\\.whatoblock\\.com/v1/ip/",
             "multiline": false,
             "multiselect": false,
             "options": null,
@@ -1381,10 +1606,10 @@
         {
           "source": {
             "description": "",
-            "id": "d34fd1c5-7f4e-490e-9baa-6513cd384db8",
+            "id": "55e5dc25-d4e6-56ea-8bc4-1273cc514f15",
             "name": "source",
             "example": "",
-            "value": "$lookup.status",
+            "value": "$lookup.status $lookup.url",
             "multiline": false,
             "multiselect": false,
             "options": null,
@@ -1405,10 +1630,10 @@
           },
           "condition": {
             "description": "",
-            "id": "dfe35317-6149-445d-935f-7c139aeb72ad",
+            "id": "c2e55c57-f484-51a3-86b9-5e83cbd9fe49",
             "name": "condition",
             "example": "",
-            "value": "equals",
+            "value": "matches regex",
             "multiline": false,
             "multiselect": false,
             "options": null,
@@ -1429,10 +1654,10 @@
           },
           "destination": {
             "description": "",
-            "id": "2822a335-4283-4577-9408-aa0100763b85",
+            "id": "23b483be-cc5e-53f2-9fbb-25ca1919fec8",
             "name": "destination",
             "example": "",
-            "value": "200",
+            "value": "^200 https://api\\.whatoblock\\.com/v1/ip/",
             "multiline": false,
             "multiselect": false,
             "options": null,
@@ -1541,10 +1766,10 @@
         {
           "source": {
             "description": "",
-            "id": "7dbd6e47-e60c-40a6-841a-a6052c4e5e05",
+            "id": "90fe3d2e-fa06-53c3-bb6f-b4a8433eddb2",
             "name": "source",
             "example": "",
-            "value": "$lookup.status",
+            "value": "$lookup.status $lookup.url",
             "multiline": false,
             "multiselect": false,
             "options": null,
@@ -1565,17 +1790,17 @@
           },
           "condition": {
             "description": "",
-            "id": "44f096fb-60e4-4812-ac57-4f2193671f8d",
+            "id": "4b39adde-2409-5b12-bce0-f86799fe4fba",
             "name": "condition",
             "example": "",
-            "value": "does not equal",
+            "value": "matches regex",
             "multiline": false,
             "multiselect": false,
             "options": null,
             "action_field": "",
             "variant": "STATIC_VALUE",
             "required": false,
-            "configuration": false,
+            "configuration": true,
             "tags": null,
             "schema": {
               "type": ""
@@ -1589,10 +1814,10 @@
           },
           "destination": {
             "description": "",
-            "id": "4fe83e3b-4159-4982-a073-3fc3013f5da8",
+            "id": "2fa86007-5039-5a9e-aae8-5df73b5f181c",
             "name": "destination",
             "example": "",
-            "value": "200",
+            "value": "^200 https://api\\.whatoblock\\.com/v1/ip/",
             "multiline": false,
             "multiselect": false,
             "options": null,
@@ -1866,7 +2091,7 @@
   "is_valid": true,
   "name": "whatoblock verdict for Wazuh alerts",
   "description": "Looks up the source address of a Wazuh alert in the whatoblock IP Intelligence API and branches on the verdict.",
-  "start": "445a09cc-46f5-4f62-99d7-a695eabb46ab",
+  "start": "5d3e1c0a-8b7f-4f2e-9c61-2a4b8e6f0d17",
   "owner": "",
   "sharing": "",
   "execution_org": {},
