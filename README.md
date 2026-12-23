@@ -8,6 +8,7 @@ understands: tags, indicators, taxonomies, fields or alert levels.
 |---|---|---|
 | MISP | [misp](misp) | An expansion module that tags `ip-src` and `ip-dst` attributes with the verdict, plus a `whatoblock` taxonomy |
 | TheHive with Cortex | [cortex](cortex) | A Cortex analyzer for `ip` observables with verdict taxonomies and TheHive report templates |
+| IntelOwl | [intelowl](intelowl) | An observable analyzer for `ip` that maps the verdict to the data model evaluation, with tags and related threats |
 | OpenCTI | [opencti](opencti) | An internal enrichment connector that labels observables and keeps an indicator for malicious addresses |
 | Splunk | [splunk](splunk) | `TA-whatoblock`, an app with the `whatoblock` search command |
 | Elastic Security | [elastic](elastic) | A sync tool that keeps ECS threat indicators for the addresses in your events, and two indicator match rules |
@@ -16,6 +17,7 @@ understands: tags, indicators, taxonomies, fields or alert levels.
 | Shuffle | [shuffle](shuffle) | A workflow that looks up the source address of a Wazuh alert and branches on the verdict |
 | Graylog Open | [graylog](graylog) | A content pack with a lookup table and pipeline rules that add the verdict at ingest |
 | OpenSearch Security Analytics | [opensearch](opensearch) | A tool that uploads one of your blocklist feeds as a threat intelligence source |
+| SpiderFoot | [spiderfoot](spiderfoot) | A module that checks the addresses and netblocks a scan finds and reports malicious ones as `MALICIOUS_*` events |
 
 Each directory stands on its own, with its own README, requirements and tests. Install only the ones you need.
 

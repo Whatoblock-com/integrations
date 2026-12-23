@@ -21,6 +21,9 @@ jobs:
           - dir: cortex
             python: "3.10"
             install: pip install -r analyzers/Whatoblock/requirements.txt pytest ruff
+          - dir: intelowl
+            python: "3.11"
+            install: pip install -r tests/requirements.txt
           - dir: opencti
             python: "3.12"
             install: pip install -r tests/test-requirements.txt ruff
