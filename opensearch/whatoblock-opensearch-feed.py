@@ -129,7 +129,8 @@ def fetch_feed(code, api_key, etag):
         response = requests.get(url, headers=headers, timeout=120, allow_redirects=False)
         if response.status_code in (429, 503) and attempt == 1:
             retry_after = response.headers.get("Retry-After", "")
-            if retry_after.isdigit() and int(retry_after) <= MAX_RETRY_AFTER:
+            ascii_digits = retry_after.isascii() and retry_after.isdigit()
+            if ascii_digits and int(retry_after) <= MAX_RETRY_AFTER:
                 time.sleep(int(retry_after))
                 continue
         break
