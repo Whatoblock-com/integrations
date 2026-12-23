@@ -287,20 +287,43 @@ def test_answer_cut_off_once_is_replayed_with_the_same_key(make_client):
     assert len(api.requests) == 2 and len(keys) == 1
 
 
-@pytest.mark.parametrize(
-    "status, raw",
-    [
-        (200, b"[" * 100000),
-        (200, b'{"results": [], "x": ' + b"[" * 100000 + b"]" * 100000 + b"}"),
-        (503, b"[" * 20000),
-    ],
-)
+@pytest.mark.parametrize("status, raw", [(200, b"[" * 100000), (503, b"[" * 20000)])
 def test_deeply_nested_json_is_a_clean_failure(make_client, status, raw):
-    # json.loads raises RecursionError on deep nesting: a clean failure, not a traceback.
+    # Deep nesting that never closes is not JSON: a clean failure, not a traceback.
     client, api = make_client(answer(status, raw))
     _, failure = client.lookup(["198.51.100.10"])
     expected = "failed 200 bad_response" if status == 200 else "failed 503 unavailable"
     assert failure.summary == expected
+    assert len(api.requests) == 1
+
+
+@pytest.mark.parametrize("status", [200, 503])
+def test_json_nested_too_deep_to_read_is_a_clean_failure(make_client, monkeypatch, status):
+    raw = b'{"results": [], "nested": "too deep"}'
+    real_loads = json.loads
+
+    def loads(text, *args, **kwargs):
+        if text == raw:
+            raise RecursionError
+        return real_loads(text, *args, **kwargs)
+
+    monkeypatch.setattr(whatoblock_api.json, "loads", loads)
+    client, api = make_client(answer(status, raw))
+    _, failure = client.lookup(["198.51.100.10"])
+    expected = "failed 200 bad_response" if status == 200 else "failed 503 unavailable"
+    assert failure.summary == expected
+    assert len(api.requests) == 1
+
+
+def test_deeply_nested_answer_is_read_or_a_clean_failure(make_client):
+    # Python 3.14 and later read this depth, older versions stop with RecursionError.
+    raw = b'{"results": [], "x": ' + b"[" * 100000 + b"]" * 100000 + b"}"
+    client, api = make_client(answer(200, raw))
+    entries, failure = client.lookup(["198.51.100.10"])
+    if failure is None:
+        assert "verdict" not in entries.get("198.51.100.10", {})
+    else:
+        assert failure.summary == "failed 200 bad_response"
     assert len(api.requests) == 1
 
 
