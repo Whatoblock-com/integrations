@@ -1,0 +1,8 @@
+# The parts of splunklib that build.sh keeps in bin/lib/splunklib: the modules the commands import,
+# and the modules those import. tests/test_command.py checks this list against the imports.
+__init__.py
+binding.py
+client.py
+data.py
+utils.py
+searchcommands

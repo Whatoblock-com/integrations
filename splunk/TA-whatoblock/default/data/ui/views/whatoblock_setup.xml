@@ -1,0 +1,20 @@
+<dashboard version="1.1" isDashboard="false" hideEdit="true" script="whatoblock_setup.js" stylesheet="whatoblock_setup.css">
+  <label>Setup</label>
+  <row>
+    <panel>
+      <html>
+        <div id="wtb-setup">
+          <p>Enter the API key from your whatoblock profile. Splunk keeps it encrypted in its credential store (storage/passwords), realm <code>whatoblock</code>, user name <code>api_key</code>.</p>
+          <p id="wtb-state"></p>
+          <form id="wtb-form" autocomplete="off">
+            <label for="wtb-key">API key</label>
+            <input type="password" id="wtb-key" name="wtb-key" autocomplete="off" spellcheck="false"/>
+            <button type="submit" class="btn btn-primary" id="wtb-save">Save and test</button>
+          </form>
+          <p id="wtb-result"></p>
+          <p>The test sends one request for a documentation address, which the API never counts against your allowance. Run <code>| whatoblockcheck</code> in a search to test the key again later.</p>
+        </div>
+      </html>
+    </panel>
+  </row>
+</dashboard>

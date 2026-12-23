@@ -6,4 +6,4 @@ extend-exclude = ["build", "dist", "TA-whatoblock/bin/lib"]
 select = ["E", "W", "F", "I", "B", "UP"]
 
 [lint.isort]
-known-first-party = ["whatoblock_api", "whatoblock_command"]
+known-first-party = ["whatoblock_api", "whatoblock_check", "whatoblock_command", "whatoblock_key"]

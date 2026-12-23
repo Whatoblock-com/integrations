@@ -3,3 +3,4 @@ dist/
 TA-whatoblock/bin/lib/
 TA-whatoblock/local/
 __pycache__/
+TA-whatoblock/var/
