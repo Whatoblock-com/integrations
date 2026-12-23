@@ -87,7 +87,7 @@ class WhatoblockCommand(StreamingCommand):
         try:
             client = self._get_client()
         except whatoblock_key.MissingKey as err:
-            self._fail("failed no_api_key", str(err))
+            self._fail("failed no_api_key", str(err).rstrip("."))
             return
         entries, failure = client.lookup(addresses)
         refused = {}

@@ -39,15 +39,15 @@ def read(service):
         raise MissingKey(
             f"cannot read the API key from storage/passwords (HTTP {err.status}"
             f"{': ' + reason[err.status] if err.status in reason else ''}), "
-            "see the TA-whatoblock README"
+            "see the TA-whatoblock README."
         ) from None
     try:
         key = json.loads(response.body.read())["entry"][0]["content"]["clear_password"].strip()
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-        raise MissingKey("the stored API key could not be read, store it again") from None
+        raise MissingKey("the stored API key could not be read, store it again.") from None
     if not whatoblock_api.valid_key(key):
         # A pasted typographic quote or a line break would otherwise fail in the HTTP library.
-        raise MissingKey("the stored API key holds characters no key has, store it again")
+        raise MissingKey("the stored API key holds characters no key has, store it again.")
     return key
 
 

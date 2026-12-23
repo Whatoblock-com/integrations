@@ -22,6 +22,15 @@ require(["jquery", "splunkjs/mvc", "splunkjs/mvc/simplexml/ready!"], function ($
         "failed 429 rate_limited": "Too many requests right now. Test again in a minute."
     };
 
+    // Joins two texts as sentences, adding a period only where the first one has none.
+    function sentences(first, second) {
+        first = $.trim(first || "");
+        if (!first || !second) {
+            return first || second || "";
+        }
+        return first + (/[.!?]$/.test(first) ? " " : ". ") + second;
+    }
+
     function result(kind, title, detail) {
         $("#wtb-result")
             .toggleClass("wtb-shown", Boolean(title))
@@ -99,7 +108,7 @@ require(["jquery", "splunkjs/mvc", "splunkjs/mvc/simplexml/ready!"], function ($
             // whatoblockcheck already says what to do for a refused key.
             var advice = ADVICE[status] || "";
             result("failed", (saved ? "Saved, but the test failed: " : "The test failed: ") + status + ".",
-                [row.wtb_message, advice].filter(Boolean).join(" "));
+                sentences(row.wtb_message, advice));
         });
     }
 

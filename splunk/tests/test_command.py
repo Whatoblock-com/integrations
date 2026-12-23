@@ -263,12 +263,13 @@ def test_address_missing_from_the_answer_is_not_answered(tmp_path, setup):
 
 
 def test_missing_key_sends_nothing(tmp_path, setup):
-    api = setup(FakeAPI(), key=whatoblock_key.MissingKey("cannot read the API key (HTTP 404)"))
+    api = setup(FakeAPI(), key=whatoblock_key.MissingKey("cannot read the API key (HTTP 404)."))
     body = "src_ip\r\n198.51.100.10\r\n10.0.0.1\r\n"
     [_, (meta, out)] = run(tmp_path, whatoblock_command.WhatoblockCommand, body)
     assert api.requests == []
     assert [r["wtb_status"] for r in rows(out)] == ["failed no_api_key", "ok"]
-    assert "HTTP 404" in meta["inspector"]["messages"][0][1]
+    warning = meta["inspector"]["messages"][0][1]
+    assert "HTTP 404" in warning and ".)" not in warning
 
 
 def test_batch_size_option(tmp_path, setup):
@@ -366,6 +367,16 @@ def test_check_with_a_wrong_key(tmp_path, setup):
     # The next check with the same key sends nothing and says so.
     [_, (_, out)] = run(tmp_path, whatoblock_check.WhatoblockCheckCommand, args=())
     assert "No request was sent" in rows(out)[0]["wtb_message"]
+
+
+def test_missing_key_messages_end_with_a_period():
+    service = MagicMock()
+    response = MagicMock(status=404, reason="Not Found", headers=[])
+    response.body.read.return_value = b""
+    service.get.side_effect = HTTPError(response)
+    with pytest.raises(whatoblock_key.MissingKey) as missing:
+        whatoblock_key.read(service)
+    assert str(missing.value).endswith("README.")
 
 
 def test_check_without_a_key(tmp_path, setup):
