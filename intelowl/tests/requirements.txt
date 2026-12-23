@@ -1,0 +1,4 @@
+django>=4.2,<5
+pytest
+requests
+ruff==0.14.10
