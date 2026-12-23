@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "whatoblock-elastic"
-version = "1.0.0"
+version = "1.1.0"
 description = "Keep whatoblock IP Intelligence verdicts as ECS threat indicators in Elasticsearch"
 readme = "README.md"
 license = "Apache-2.0"
@@ -32,3 +32,4 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["real_rules: use the address rules without the documentation stand ins"]

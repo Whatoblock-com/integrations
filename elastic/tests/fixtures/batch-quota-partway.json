@@ -1,7 +1,7 @@
 {
  "results": [
   {
-   "ip": "222.140.182.96",
+   "ip": "198.51.100.10",
    "seen": true,
    "verdict": "malicious",
    "score": 88,
@@ -37,10 +37,10 @@
    "web_crawler": false,
    "country": "CN",
    "asn": {
-    "number": 4837,
-    "name": "CHINA UNICOM China169 Backbone"
+    "number": 64496,
+    "name": "Example Network A"
    },
-   "hostname": "hn.kd.ny.adsl",
+   "hostname": "host10.example.net",
    "usage": {
     "type": "isp",
     "confidence": "high"
@@ -52,16 +52,16 @@
     "role": "server",
     "downloads_from": [],
     "botnet_ids": [
-     "02c3adbf-1c28-5909-8f6d-b5252ae52e82"
+     "00000000-0000-5000-8000-000000000001"
     ],
     "botnet_ids_total": 1,
     "samples": [
      {
-      "sha256": "4293c1d8574dc87c58360d6bac3daa182f64f7785c9d41da5e0741d2b1817fc7",
-      "md5": "59ce0baba11893f90527fc951ac69912",
-      "sha1": "5857a7dd621c4c3ebb0b5a3bec915d409f70d39f",
-      "c2_ip": "222.140.182.96",
-      "botnet_id": "02c3adbf-1c28-5909-8f6d-b5252ae52e82",
+      "sha256": "c692511c7f187e7e6b3abf4bc5f078bbfda5c991d85ca8abe2fb9e6bb44bf11d",
+      "md5": "66073a055e3346a17933a6a78aa38f2a",
+      "sha1": "615a82c10c0bab5bcf097e2c83a0d0c46baf2f35",
+      "c2_ip": "198.51.100.10",
+      "botnet_id": "00000000-0000-5000-8000-000000000001",
       "events": 33,
       "last_seen": "2026-12-06T01:00:00Z"
      }
@@ -204,7 +204,7 @@
      }
     ]
    },
-   "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=222.140.182.96",
+   "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=198.51.100.10",
    "as_of": {
     "lookup_snapshot": "2026-12-17T10:00:00Z",
     "feed_generation": {
@@ -217,7 +217,7 @@
    "feeds_unavailable": []
   },
   {
-   "ip": "23.191.200.64",
+   "ip": "203.0.113.20",
    "seen": true,
    "verdict": "suspicious",
    "score": 52,
@@ -256,8 +256,8 @@
    "web_crawler": false,
    "country": "US",
    "asn": {
-    "number": 401401,
-    "name": "Unredacted Inc"
+    "number": 64498,
+    "name": "Example Network C"
    },
    "hostname": null,
    "usage": null,
@@ -267,10 +267,10 @@
    "c2": {
     "role": "client",
     "downloads_from": [
-     "212.83.160.70"
+     "192.0.2.70"
     ],
     "botnet_ids": [
-     "dfbcc109-7945-513c-9bed-cd2b4a9e639c"
+     "00000000-0000-5000-8000-000000000002"
     ],
     "botnet_ids_total": 1,
     "samples": []
@@ -480,12 +480,12 @@
    "fingerprints": {
     "ja4": [
      {
-      "value": "t13i9012h2_c6771aded2ed_57a60bdf03d1",
+      "value": "t13d000000_000000000000_000000000001",
       "events": 15,
       "last_seen": "2026-11-24T00:00:00Z"
      },
      {
-      "value": "t13i200900_a8347f2c98c8_a44465630f39",
+      "value": "t13d000000_000000000000_000000000002",
       "events": 8,
       "last_seen": "2026-12-07T16:00:00Z"
      }
@@ -532,7 +532,7 @@
      }
     ]
    },
-   "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=23.191.200.64",
+   "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=203.0.113.20",
    "as_of": {
     "lookup_snapshot": "2026-12-17T10:00:00Z",
     "feed_generation": {
@@ -545,11 +545,11 @@
    "feeds_unavailable": []
   },
   {
-   "ip": "136.158.30.165",
+   "ip": "203.0.113.21",
    "error": "quota_exhausted"
   },
   {
-   "ip": "1.1.1.1",
+   "ip": "198.51.100.53",
    "error": "quota_exhausted"
   }
  ],

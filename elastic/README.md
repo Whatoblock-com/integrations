@@ -107,12 +107,16 @@ python3 -m venv /opt/whatoblock-elastic
 | `--field FIELD` | `source.ip` | Address field, repeat for more, for example `--field source.ip --field destination.ip` |
 | `--since TIME` | `now-1h` | Events since this time, in Elasticsearch date math |
 | `--file PATH` | | Take addresses from a file, one per line, instead of events |
-| `--max-addresses N` | `1000` | Look up at most N addresses per run, the most frequent first |
+| `--max-addresses N` | `1000` | Look up at most N addresses per run, the most frequent first. At least 1 |
 | `--include-suspicious` | off | Also keep suspicious answers as indicators while their `valid_until` lies ahead |
 | `--index NAME` | `whatoblock-indicators` | Indicator index |
-| `--batch-size N` | `50` | Addresses per request, up to your plan's addresses per request |
+| `--batch-size N` | `50` | Addresses per request, from 1 to 1000 and up to your plan's addresses per request |
 
-Private, reserved and shared addresses are never looked up.
+Only globally routable addresses are looked up, by the same rules the API applies. Private, shared,
+loopback, link local, multicast, benchmarking, reserved and documentation addresses, and IPv6 addresses
+outside global unicast `2000::/3` are never sent, from events and from `--file` alike. An IPv6 address
+that carries an IPv4 address (IPv4 mapped, NAT64 `64:ff9b::/96`, 6to4 and Teredo) is looked up as that
+IPv4 address, and skipped when that one is not globally routable. The log line says how many were skipped.
 
 ## What each verdict becomes
 
@@ -124,8 +128,11 @@ Private, reserved and shared addresses are never looked up.
 | not_seen | Never an indicator. An earlier indicator for the address is deleted | none |
 | not checked | Nothing changes | none |
 
-The `valid_until` of a fresh malicious or suspicious answer always lies ahead. Each run deletes the
-indicators whose `valid_until` has passed, so the index only holds verdicts that still apply.
+The `valid_until` of a malicious or suspicious answer lies after the time of the data the answer was
+built from, but an answer can still be served for a while after that, so its `valid_until` can already
+have passed when it arrives. Such an answer writes no indicator and removes an earlier one for the
+address. Each run also deletes the indicators whose `valid_until` has passed, so the index only holds
+verdicts that still apply.
 
 The indicator document holds the ECS fields `event.kind: enrichment`, `event.category: threat`,
 `event.type: indicator`, `threat.feed.name`, and under `threat.indicator`: `ip`, `type`, `name`,
@@ -151,14 +158,40 @@ The indicator document holds the ECS fields `event.kind: enrichment`, `event.cat
   destination, which costs far more lookups.
 - Each run looks up every address of the last hour again, as the answers are meant to be reused for an
   hour at most. `--max-addresses` caps the cost of a busy hour.
+- The answers of each batch are written as soon as the batch is answered. When a later batch fails,
+  the batches answered before it are kept and the run stops asking.
+- A batch whose answer is lost or cut short on the way is sent once more with the same
+  `Idempotency-Key`, so the API answers it again without counting it twice. A rate limit or a busy
+  moment is waited out once when the API asks for 60 seconds or less, a server error without a
+  `Retry-After` once after 30 seconds.
+- Redirects are never followed, as the API key would go along to the new location. A redirect leaves
+  the batch not checked.
 
 ## Troubleshooting
 
-Exit status 0 means every address was checked. 2 means some were not: the log line names the reason
-(`quota_exhausted`, `rate_limited`, `unavailable`, `unauthorized`, `invalid_ip`). Their indicators stay as
-they were and the next run tries again. 1 means Elasticsearch refused some indicator writes.
+| Exit status | Meaning |
+|---|---|
+| 0 | Every address was checked. Addresses that are not globally routable were skipped |
+| 2 | Some addresses were not checked. Their indicators stay as they were and the next run tries again |
+| 1 | Elasticsearch could not be read or refused some indicator writes, or the `--file` could not be read |
 
-- `413 batch_too_large`: `--batch-size` is above your plan's addresses per request.
+A wrong option or a missing environment variable also ends with status 2, after the usage message.
+
+The log line names the reason for the addresses that were not checked:
+
+| Reason | Meaning |
+|---|---|
+| `quota_exhausted` | The lookup allowance is used up until its reset |
+| `rate_limited`, `unavailable` | The API was busy or limited the rate, also after one more try |
+| `unauthorized`, `forbidden` | The key or the account was refused |
+| `invalid_ip` | A line of `--file` is not one address |
+| `redirect` | Something on the way answered with a redirect. It was not followed |
+| `timeout`, `connection_failed`, `incomplete_answer` | No complete answer came back, also after one more try |
+| `bad_response`, `not_answered` | The answer could not be read, or did not name the address |
+| `client_error` | The tool itself failed on the answer. The log line before names the error |
+
+- `413 batch_too_large`: `--batch-size` is above your plan's addresses per request. The run sends the
+  addresses again in batches of the size the API names, set `--batch-size` to that.
 - `unauthorized`: check `WHATOBLOCK_API_KEY`.
 - `Accept version must be either version 8 or 7`: the Python client is newer than the cluster. Install the
   client of the cluster's major version.
@@ -177,6 +210,9 @@ python3 -m venv .venv
 ```
 
 The tests run offline against answers recorded from the API on 17 December 2026, trimmed to a few
-addresses.
+addresses. The addresses, host names, networks and sample hashes in them were replaced with
+documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`),
+`example.net` names, documentation AS numbers and made up values. The tests treat `198.51.100.0/24`,
+`203.0.113.0/24` and `2001:db8::/32` as public addresses. The tool itself never looks them up.
 The entries refused partway in `batch-quota-partway.json` follow the documented shape, as no
 recording of one exists.
