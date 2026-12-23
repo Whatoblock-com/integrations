@@ -54,3 +54,35 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest
+
+  # The SpiderFoot module and its tests run inside a SpiderFoot checkout, see spiderfoot/README.md.
+  spiderfoot:
+    name: spiderfoot
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: smicallef/spiderfoot
+          ref: v4.0
+          path: spiderfoot-v4.0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          # SpiderFoot 4.0 was tested with Python 3.8.
+          python-version: "3.8"
+      - name: Copy the module and its tests into SpiderFoot
+        run: |
+          cp spiderfoot/modules/sfp_whatoblock.py spiderfoot-v4.0/modules/
+          cp spiderfoot/test/unit/modules/test_sfp_whatoblock.py spiderfoot-v4.0/test/unit/modules/
+          mkdir -p spiderfoot-v4.0/test/integration/modules
+          cp spiderfoot/test/integration/modules/test_sfp_whatoblock.py spiderfoot-v4.0/test/integration/modules/
+      - working-directory: spiderfoot-v4.0
+        run: pip install -r test/requirements.txt
+      # The integration test makes a real lookup, so only the unit tests run here.
+      - working-directory: spiderfoot-v4.0
+        run: python -m pytest test/unit/modules/test_sfp_whatoblock.py test/unit/test_modules.py
+      - working-directory: spiderfoot-v4.0
+        run: >-
+          flake8 modules/sfp_whatoblock.py test/unit/modules/test_sfp_whatoblock.py
+          test/integration/modules/test_sfp_whatoblock.py
