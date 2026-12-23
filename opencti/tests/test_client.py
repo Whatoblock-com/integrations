@@ -1,4 +1,5 @@
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -7,6 +8,7 @@ import pytest
 import requests
 from conftest import FakeSession, recorded
 from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError, ReadTimeoutError
+from urllib3.util import parse_url
 
 from whatoblock.client import (
     HOLD_QUOTA_MAX,
@@ -60,6 +62,48 @@ def test_unavailable_with_short_retry_after_is_retried(make_client, sleeps):
     client, _ = make_client("error-503-unavailable.json", "known_service-192.0.2.53.json")
     assert client.lookup("192.0.2.53")["verdict"] == "known_service"
     assert sleeps == [30]
+
+
+def idempotency_keys(session):
+    return [kwargs["headers"]["Idempotency-Key"] for kwargs in session.kwargs]
+
+
+def test_retry_after_unavailable_sends_the_same_idempotency_key(make_client, sleeps):
+    client, session = make_client("error-503-unavailable.json", "known_service-192.0.2.53.json")
+    client.lookup("192.0.2.53")
+    keys = idempotency_keys(session)
+    assert len(keys) == 2
+    assert keys[0] == keys[1]
+    assert re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", keys[0])
+
+
+def test_retry_after_rate_limited_sends_the_same_idempotency_key(make_client, sleeps):
+    client, session = make_client("error-429-rate_limited.json", "not_seen-192.0.2.129.json")
+    client.lookup("192.0.2.129")
+    keys = idempotency_keys(session)
+    assert len(keys) == 2 and keys[0] == keys[1]
+
+
+def test_resend_after_a_connection_not_opened_sends_the_same_idempotency_key(make_client):
+    refused = requests.ConnectionError(NewConnectionError(None, "Connection refused"))
+    client, session = make_client(refused, "not_seen-192.0.2.129.json")
+    client.lookup("192.0.2.129")
+    keys = idempotency_keys(session)
+    assert len(keys) == 2 and keys[0] == keys[1]
+
+
+def test_each_lookup_has_its_own_idempotency_key(make_client):
+    client, session = make_client("not_seen-192.0.2.129.json", "not_seen-192.0.2.129.json")
+    client.lookup("192.0.2.129")
+    client.lookup("192.0.2.129")
+    keys = idempotency_keys(session)
+    assert len(keys) == 2 and keys[0] != keys[1]
+
+
+def test_idempotency_key_is_not_a_session_header(make_client):
+    client, session = make_client("not_seen-192.0.2.129.json")
+    client.lookup("192.0.2.129")
+    assert "Idempotency-Key" not in session.headers
 
 
 def test_unavailable_with_long_retry_after_fails_at_once(make_client, sleeps):
@@ -148,6 +192,17 @@ def test_error_without_json_has_no_code(make_client):
     assert err.value.code is None
 
 
+@pytest.mark.parametrize("status", [200, 429, 503])
+def test_deeply_nested_json_is_a_client_error(make_client, sleeps, status):
+    nested = "[" * 100000 + "]" * 100000
+    client, session = make_client({"status": status, "headers": {}, "body": nested})
+    with pytest.raises(WhatoblockError) as err:
+        client.lookup("192.0.2.53")
+    expected = "200 without JSON" if status == 200 else f"{status}: no JSON body"
+    assert expected in str(err.value)
+    assert len(session.urls) == 1
+
+
 def test_answer_without_a_verdict_is_a_failure(make_client):
     client, _ = make_client({"status": 200, "headers": {}, "body": "<html>"})
     with pytest.raises(WhatoblockError):
@@ -179,6 +234,52 @@ def test_answer_with_unexpected_values_is_a_failure(make_client, fields, named):
     assert str(err.value) == f"whatoblock API answered 200 with unexpected values in: {named}"
 
 
+def malicious_with_sample(**fields):
+    record = recorded("malicious-203.0.113.96.json")
+    record["body"]["c2"]["samples"][0].update(fields)
+    return record
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"sha256": ["x"]},
+        {"sha256": "not-a-hash"},
+        {"sha256": "a" * 63},
+        {"sha1": "z" * 40},
+        {"md5": 5},
+    ],
+)
+def test_sample_hash_that_is_not_a_digest_is_a_failure(make_client, fields):
+    client, _ = make_client(malicious_with_sample(**fields))
+    with pytest.raises(WhatoblockError, match="unexpected values in: c2$"):
+        client.lookup("203.0.113.96")
+
+
+def test_sample_without_sha1_and_md5_is_read(make_client):
+    client, _ = make_client(malicious_with_sample(sha1=None, md5=None))
+    assert client.lookup("203.0.113.96")["verdict"] == "malicious"
+
+
+@pytest.mark.parametrize(
+    ("last_seen", "valid_until"),
+    [
+        ("2099-01-01T00:00:00Z", "2098-01-01T00:00:00Z"),
+        ("2027-01-01T00:00:00Z", "2027-01-01T00:00:00Z"),
+    ],
+)
+def test_valid_until_not_after_last_seen_is_a_failure(make_client, last_seen, valid_until):
+    client, _ = make_client(malicious_with(last_seen=last_seen, valid_until=valid_until))
+    with pytest.raises(WhatoblockError, match="unexpected values in: valid_until$"):
+        client.lookup("203.0.113.96")
+
+
+def test_window_that_is_not_an_object_is_a_failure(make_client):
+    client, _ = make_client(malicious_with(window=[168]))
+    with pytest.raises(WhatoblockError, match="unexpected values in: window$"):
+        client.lookup("203.0.113.96")
+
+
 def test_null_lists_read_as_empty(make_client):
     client, _ = make_client(malicious_with(reasons=None, earlier_reasons=None, c2=None))
     answer = client.lookup("203.0.113.96")
@@ -199,7 +300,9 @@ def test_redirect_is_not_followed(make_client):
         "whatoblock API answered 301, a redirect, not followed: check WHATOBLOCK_API_BASE_URL"
     )
     assert err.value.status == 301
-    assert session.kwargs == [{"allow_redirects": False, "stream": True}]
+    assert [{k: v for k, v in kw.items() if k != "headers"} for kw in session.kwargs] == [
+        {"allow_redirects": False, "stream": True}
+    ]
 
 
 def test_body_over_the_limit_is_not_read(make_client):
@@ -294,6 +397,47 @@ def test_body_over_the_limit_is_not_read_over_a_real_connection():
 def test_base_url_without_https_is_refused(url):
     with pytest.raises(ValueError, match="must use https"):
         WhatoblockClient(api_key="k", user_agent="t", base_url=url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # urllib3 reads the host of these as evil.example, urlsplit as 127.0.0.1.
+        "http://evil.example\\@127.0.0.1/",
+        "http://evil.example:8000\\@127.0.0.1:9/",
+        "https://api.whatoblock.com\\@evil.example/",
+        "http://user@127.0.0.1:8000",
+        "http://evil.example@127.0.0.1:8000",
+        "https://user:secret@api.whatoblock.com",
+        "http://127.0.0.1:80\\@evil.example/",
+        "http://evil.example%2F@127.0.0.1/",
+    ],
+)
+def test_base_url_with_user_info_or_a_backslash_is_refused(url):
+    with pytest.raises(ValueError, match="without user info or a backslash"):
+        WhatoblockClient(api_key="k", user_agent="t", base_url=url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1#@evil.example/",
+        "http://127.0.0.1/?@evil.example/",
+        "http://LOCALHOST:8000",
+        "http://[::1]:8000/",
+        "http://evil.example/#@127.0.0.1",
+        "http://0x7f000001/",
+        "http://127.0.0.1.evil.example/",
+    ],
+)
+def test_plain_http_is_accepted_only_when_requests_connects_to_loopback(url):
+    try:
+        WhatoblockClient(api_key="k", user_agent="t", base_url=url)
+    except ValueError:
+        return
+    # The host requests connects to, as urllib3 reads the prepared URL.
+    host = parse_url(requests.Request("GET", url).prepare().url).host
+    assert host.lower() in {"127.0.0.1", "localhost", "[::1]"}
 
 
 @pytest.mark.parametrize(

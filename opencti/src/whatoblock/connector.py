@@ -128,7 +128,6 @@ class WhatoblockConnector:
         labels = converter.labels_for(answer)
         # Outside a draft, a bundle that goes to validation must not be bypassed by API updates.
         direct = self._direct_updates_allowed()
-        removed = self._remove_outdated_labels(entity, labels) if direct else set()
 
         pattern = converter.pattern_for(entity_type, value)
         wanted = converter.indicator_wanted(answer, now, self.suspicious_indicators)
@@ -137,7 +136,28 @@ class WhatoblockConnector:
         # the API nor through the bundle.
         indicator = self._existing_indicator(pattern)
         ours = bool(indicator) and self._is_ours(indicator)
+        foreign = bool(indicator) and not ours
+
+        # The whole bundle is built before anything changes in OpenCTI: an answer it cannot be
+        # built from fails the work, and the observable keeps its labels and our indicator.
+        # The bundle is built on a copy: the message stays as received (a playbook gets it back
+        # unchanged when sending fails), and the observable in the copy loses the whatoblock
+        # labels the answer no longer gives, as it does in OpenCTI below (only then).
+        objects, observable = self._without_stale_labels(data, labels, drop=direct)
+        if verdict != "not_seen":
+            markings = [m["standard_id"] for m in entity.get("objectMarking") or []]
+            converter.enrich_observable(observable, answer, labels)
+            objects += [converter.AUTHOR]
+            objects += converter.context_objects(observable, answer, markings)
+            if wanted and not foreign:
+                objects += converter.indicator_objects(
+                    observable, entity_type, answer, markings, now
+                )
+
+        removed = self._remove_outdated_labels(entity, labels) if direct else set()
         revoked = direct and ours and not wanted and self._revoke(indicator, now)
+        if direct and ours and wanted:
+            self._refresh(indicator, answer)
 
         result = f"{verdict} (score {answer['score']})"
         if removed:
@@ -149,26 +169,14 @@ class WhatoblockConnector:
         elif not direct:
             result += ", earlier results left to validation"
 
-        # The bundle sent is built on a copy: the message stays as received (a playbook gets it
-        # back unchanged when sending fails), and the observable in the copy loses the whatoblock
-        # labels the answer no longer gives, as it did in OpenCTI above (only then).
-        objects, observable = self._without_stale_labels(data, labels, drop=direct)
-
         if verdict == "not_seen":
             if self._from_playbook(data):
                 self._send(objects)
             return result
 
-        markings = [m["standard_id"] for m in entity.get("objectMarking") or []]
-        converter.enrich_observable(observable, answer, labels)
-        objects += [converter.AUTHOR]
-        objects += converter.context_objects(observable, answer, markings)
-        if wanted and indicator and not ours:
+        if wanted and foreign:
             result += ", indicator of another author left as it is"
         elif wanted:
-            objects += converter.indicator_objects(observable, entity_type, answer, markings, now)
-            if indicator and direct:
-                self._refresh(indicator, answer)
             result += f", indicator valid until {answer['valid_until']}"
         self._send(objects)
         return result

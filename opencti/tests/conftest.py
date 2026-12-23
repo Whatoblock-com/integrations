@@ -18,7 +18,8 @@ from whatoblock.connector import WhatoblockConnector  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 # The recorded answers are from 17 December 2026, so the tests run at that time. Their addresses,
-# AS numbers and host names are replaced with documentation values (RFC 5737, RFC 3849, RFC 5398).
+# AS numbers and host names are replaced with documentation values (RFC 5737, RFC 3849, RFC 5398),
+# the sample hashes with made up digests.
 NOW = datetime(2026, 12, 17, 10, 30, tzinfo=UTC)
 
 

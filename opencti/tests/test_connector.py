@@ -4,6 +4,7 @@ import pytest
 from conftest import message, recorded
 from pycti import Indicator
 
+from whatoblock import converter
 from whatoblock.client import WhatoblockError
 from whatoblock.connector import refusal_reason, tlp_rank
 from whatoblock.converter import AUTHOR
@@ -62,7 +63,7 @@ def test_malicious_creates_an_indicator_until_valid_until(make_connector, helper
     assert relationships["based-on"]["target_ref"] == ip["id"]
     assert by_type(bundle, "autonomous-system")[0]["number"] == 64496
     assert by_type(bundle, "location")[0]["country"] == "CN"
-    assert by_type(bundle, "file")[0]["hashes"]["SHA-256"].startswith("4293c1d8")
+    assert by_type(bundle, "file")[0]["hashes"]["SHA-256"].startswith("01234567")
     assert by_type(bundle, "identity")[0]["name"] == "whatoblock"
     helper.api.stix_domain_object.update_field.assert_not_called()
 
@@ -310,6 +311,66 @@ def test_answer_with_unexpected_values_changes_nothing(make_connector, helper):
     helper.api.stix_cyber_observable.remove_label.assert_not_called()
     helper.api.stix_domain_object.update_field.assert_not_called()
     assert helper.sent == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda body: body["c2"]["samples"][0].update(sha256=["x"]),
+        lambda body: body["c2"]["samples"][0].update(sha256="not-a-hash"),
+        lambda body: body.update(
+            last_seen="2099-01-01T00:00:00Z", valid_until="2098-01-01T00:00:00Z"
+        ),
+    ],
+    ids=["sha256 a list", "sha256 not hex", "last_seen after valid_until"],
+)
+@pytest.mark.parametrize(
+    "fixture", ["malicious-203.0.113.96.json", "suspicious-198.51.100.165.json"]
+)
+def test_answer_the_bundle_cannot_be_built_from_changes_nothing(
+    make_connector, helper, change, fixture
+):
+    answer = recorded(fixture)
+    change(answer["body"])
+    ip = answer["body"]["ip"]
+    helper.api.indicator.read.return_value = our_indicator(ip)
+    data = message(ip, labels=["whatoblock:suspicious", "whatoblock:malicious"])
+    with pytest.raises(WhatoblockError, match="unexpected values in"):
+        make_connector(answer).process_message(data)
+    helper.api.stix_cyber_observable.remove_label.assert_not_called()
+    helper.api.stix_domain_object.update_field.assert_not_called()
+    helper.api.stix_domain_object.remove_label.assert_not_called()
+    assert helper.sent == []
+
+
+@pytest.mark.parametrize("step", ["context_objects", "indicator_objects", "enrich_observable"])
+def test_conversion_failure_changes_nothing_in_opencti(make_connector, helper, monkeypatch, step):
+    def refuse(*args, **kwargs):
+        raise ValueError("cannot convert")
+
+    monkeypatch.setattr(converter, step, refuse)
+    helper.api.indicator.read.return_value = our_indicator("203.0.113.96", revoked=True)
+    data = message("203.0.113.96", labels=["whatoblock:suspicious"])
+    with pytest.raises(ValueError, match="cannot convert"):
+        make_connector("malicious-203.0.113.96.json").process_message(data)
+    helper.api.stix_cyber_observable.remove_label.assert_not_called()
+    helper.api.stix_domain_object.update_field.assert_not_called()
+    assert helper.sent == []
+
+
+def test_conversion_failure_in_a_playbook_passes_the_message_on_unchanged(
+    make_connector, helper, monkeypatch
+):
+    def refuse(*args, **kwargs):
+        raise ValueError("cannot convert")
+
+    monkeypatch.setattr(converter, "context_objects", refuse)
+    data = message("203.0.113.96", labels=["whatoblock:suspicious"], playbook=True)
+    received = deepcopy(data["stix_objects"])
+    with pytest.raises(ValueError):
+        make_connector("malicious-203.0.113.96.json").process_message(data)
+    helper.api.stix_cyber_observable.remove_label.assert_not_called()
+    assert [b["objects"] for b in helper.sent] == [received]
 
 
 def test_playbook_bundle_is_not_sent_twice_when_sending_fails(make_connector, helper):

@@ -5,10 +5,11 @@ import ipaddress
 import json
 import threading
 import time
+import uuid
 from datetime import datetime
-from urllib.parse import urlsplit
 
 import requests
+from urllib3.util import parse_url
 
 DEFAULT_BASE_URL = "https://api.whatoblock.com"
 VERDICTS = {"malicious", "suspicious", "known_service", "not_seen"}
@@ -54,8 +55,8 @@ class WhatoblockClient:
     ):
         if not _https_or_loopback(base_url):
             raise ValueError(
-                "WHATOBLOCK_API_BASE_URL must use https, the API key would otherwise be sent in "
-                "clear text"
+                "WHATOBLOCK_API_BASE_URL must use https, without user info or a backslash: the "
+                "API key would otherwise be sent in clear text or to another host"
             )
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
@@ -74,14 +75,20 @@ class WhatoblockClient:
     def lookup(self, ip):
         """Return the answer for one address, or raise WhatoblockError.
 
-        Nothing is sent while the key is held after a refusal.
+        Nothing is sent while the key is held after a refusal. Every attempt carries the same
+        Idempotency-Key, so a lookup the API counted before a retry is not counted again.
         """
         self._check_hold()
         url = f"{self._base_url}/v1/ip/{ip}"
+        headers = {"Idempotency-Key": uuid.uuid4().hex}
         for attempt in (1, 2):
             try:
                 response = self._session.get(
-                    url, timeout=self._timeout, allow_redirects=False, stream=True
+                    url,
+                    headers=headers,
+                    timeout=self._timeout,
+                    allow_redirects=False,
+                    stream=True,
                 )
                 body = _read_body(response)
             except requests.RequestException as err:
@@ -143,13 +150,25 @@ class WhatoblockClient:
 
 
 def _https_or_loopback(url):
-    """https, or plain http to this machine only (a local test server)."""
-    parts = urlsplit(url)
-    if parts.scheme == "https":
-        return True
-    if parts.scheme != "http":
+    """https, or plain http to this machine only (a local test server).
+
+    The URL is read as urllib3 reads it, the host checked is the host requests connects to. A URL
+    with a backslash or user info is refused: parsers read the host of such a URL differently.
+    """
+    if not isinstance(url, str) or "\\" in url:
         return False
-    host = parts.hostname or ""
+    try:
+        parts = parse_url(url)
+    except ValueError:
+        return False
+    if parts.auth is not None:
+        return False
+    scheme = (parts.scheme or "").lower()
+    if scheme == "https":
+        return True
+    if scheme != "http":
+        return False
+    host = (parts.host or "").lower().strip("[]")
     if host == "localhost":
         return True
     try:
@@ -176,8 +195,11 @@ def _read_body(response):
 
 
 def _json(raw):
-    """The body as JSON. Raises ValueError when it is none."""
-    return json.loads(raw.decode("utf-8"))
+    """The body as JSON. Raises ValueError when it is none, or nested too deep to read."""
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except RecursionError as err:
+        raise ValueError("JSON nested too deep") from err
 
 
 def _answer(raw):
@@ -202,6 +224,23 @@ def _aware_time(value):
     return parsed
 
 
+# Hex digests of the sample hashes, by field.
+HASH_LENGTHS = {"sha256": 64, "sha1": 40, "md5": 32}
+HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
+
+def _is_hash(value, length):
+    return isinstance(value, str) and len(value) == length and set(value) <= HEX_DIGITS
+
+
+def _sample_ok(sample):
+    """A sample is an object whose hashes are hex digests or null."""
+    return isinstance(sample, dict) and all(
+        sample.get(field) is None or _is_hash(sample[field], length)
+        for field, length in HASH_LENGTHS.items()
+    )
+
+
 def _check_fields(body):
     """Check the fields the connector reads, before anything is written. Returns the bad ones.
 
@@ -221,12 +260,23 @@ def _check_fields(body):
             body[field] = []
         elif not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             unexpected.append(field)
+    times = {}
     for field in ("first_seen", "last_seen", "valid_until"):
         try:
             if body.get(field) is not None:
-                _aware_time(body[field])
-        except (AttributeError, TypeError, ValueError):
+                times[field] = _aware_time(body[field])
+        except (AttributeError, TypeError, ValueError, OverflowError):
             unexpected.append(field)
+    # The indicator is valid from last_seen until valid_until: an answer always ends after it.
+    if "last_seen" in times and "valid_until" in times:
+        try:
+            if times["valid_until"] <= times["last_seen"]:
+                unexpected.append("valid_until")
+        except OverflowError:
+            unexpected.append("valid_until")
+    window = body.get("window")
+    if window is not None and not isinstance(window, dict):
+        unexpected.append("window")
     for field in ("country", "evidence_url"):
         if body.get(field) is not None and not isinstance(body[field], str):
             unexpected.append(field)
@@ -240,7 +290,7 @@ def _check_fields(body):
     if c2 is not None and (
         not isinstance(c2, dict)
         or not isinstance(c2.get("samples") or [], list)
-        or not all(isinstance(sample, dict) for sample in c2.get("samples") or [])
+        or not all(_sample_ok(sample) for sample in c2.get("samples") or [])
     ):
         unexpected.append("c2")
     return unexpected
