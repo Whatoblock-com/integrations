@@ -623,12 +623,27 @@ def test_deeply_nested_error_answer_is_a_server_error(wazuh, api, clock):
     assert event_of(message)[1]["whatoblock"]["error"] == "http_503"
 
 
+def test_alert_nested_too_deep_to_read_is_skipped(wazuh, api, monkeypatch):
+    def load(*args, **kwargs):
+        raise RecursionError
+
+    monkeypatch.setattr(wazuh.script.json, "load", load)
+    assert wazuh.run("sshd-manager.json") == []
+    assert len(api.calls) == 0
+    assert "not JSON that can be read" in wazuh.log.read_text()
+
+
+def test_alert_data_that_is_not_an_object_is_skipped(wazuh, api):
+    assert wazuh.run({"data": [[]]}) == []
+    assert len(api.calls) == 0
+
+
 def test_deeply_nested_alert_is_skipped(wazuh, api, tmp_path):
+    # Python 3.14 and later read this depth, older versions stop with RecursionError.
     alert = tmp_path / "nested.alert"
     alert.write_bytes(b'{"data": ' + NESTED + b"}")
     wazuh.script.main(["custom-whatoblock.py", str(alert), "key", "", "", "", "10", "3"])
     assert len(api.calls) == 0
-    assert "not JSON that can be read" in wazuh.log.read_text()
 
 
 @pytest.mark.parametrize(

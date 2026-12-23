@@ -209,7 +209,8 @@ def read_api_key(value):
 def enrich(alert, api_key, url, fields, timeout, cache, now=None):
     """The event to send back for this alert, or None when there is nothing to look up."""
     now = now or time.time()
-    if (alert.get("data") or {}).get("integration") == "whatoblock":
+    data = alert.get("data")
+    if isinstance(data, dict) and data.get("integration") == "whatoblock":
         return None
     found = find_address(alert, fields)
     if not found:
