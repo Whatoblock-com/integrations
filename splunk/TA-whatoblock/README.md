@@ -58,9 +58,12 @@ file.
 ### On the setup page
 
 Go to Apps, Manage Apps, and click Set up in the row of whatoblock IP Intelligence App.
-Paste the key and click Save and test. The page stores the key, then tests it with a request
-that is never counted and shows the lookups left today. Saving a key needs the `admin` or
-`sc_admin` role. To replace the key later, open the page again and save the new one.
+Paste the key and click Save and test (Show reveals what you typed). The page stores the key, then
+tests it with a request that is never counted and shows the lookups left today, or the exact error
+and what to do about it. Test the stored key runs the same test without saving. Saving a key needs
+the `admin` or `sc_admin` role. To replace the key later, open the page again (Setup in the app's
+menu) and save the new one. Below the key, the page shows two example searches to copy or open in
+Search.
 
 ### Through the REST API (Splunk Enterprise)
 

@@ -1,18 +1,59 @@
-<dashboard version="1.1" isDashboard="false" hideEdit="true" script="whatoblock_setup.js" stylesheet="whatoblock_setup.css">
+<dashboard version="1.1" isDashboard="false" hideEdit="true" hideTitle="true" script="whatoblock_setup.js" stylesheet="whatoblock_setup.css">
   <label>Setup</label>
   <row>
     <panel>
       <html>
-        <div id="wtb-setup">
-          <p>Enter the API key from your whatoblock profile. Splunk keeps it encrypted in its credential store (storage/passwords), realm <code>whatoblock</code>, user name <code>api_key</code>.</p>
-          <p id="wtb-state"></p>
-          <form id="wtb-form" autocomplete="off">
-            <label for="wtb-key">API key</label>
-            <input type="password" id="wtb-key" name="wtb-key" autocomplete="off" spellcheck="false"/>
-            <button type="submit" class="btn btn-primary" id="wtb-save">Save and test</button>
-          </form>
-          <p id="wtb-result"></p>
-          <p>The test sends one request for a documentation address, which the API never counts against your allowance. Run <code>| whatoblockcheck</code> in a search to test the key again later.</p>
+        <div id="wtb-setup" class="wtb">
+          <div class="wtb-head">
+            <span class="wtb-mark" aria-hidden="true"></span>
+            <div>
+              <h1 class="wtb-title">whatoblock IP Intelligence App</h1>
+              <p class="wtb-sub">Adds whatoblock verdicts for IPv4 and IPv6 addresses to your searches.</p>
+            </div>
+          </div>
+
+          <section class="wtb-card" aria-labelledby="wtb-key-title">
+            <h2 id="wtb-key-title" class="wtb-h2">Connect to whatoblock</h2>
+            <p class="wtb-muted">Copy the key from your whatoblock profile. Splunk keeps it encrypted in its credential store, realm <code>whatoblock</code>, user name <code>api_key</code>.</p>
+            <p id="wtb-state" class="wtb-state">Checking for a stored key.</p>
+            <form id="wtb-form" autocomplete="off" novalidate="novalidate">
+              <label for="wtb-key" class="wtb-label">API key</label>
+              <div class="wtb-row">
+                <input type="password" id="wtb-key" name="wtb-key" class="wtb-input" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="wtb-key-help"/>
+                <button type="button" id="wtb-toggle" class="btn wtb-toggle" aria-pressed="false" aria-controls="wtb-key">Show</button>
+              </div>
+              <p id="wtb-key-help" class="wtb-muted wtb-small">Save and test sends one request for a documentation address, which the API never counts against your allowance.</p>
+              <div class="wtb-row">
+                <button type="submit" id="wtb-save" class="btn btn-primary">Save and test</button>
+                <button type="button" id="wtb-test" class="btn">Test the stored key</button>
+              </div>
+            </form>
+            <div id="wtb-result" class="wtb-result" role="status" aria-live="polite">
+              <p id="wtb-result-title" class="wtb-result-title"></p>
+              <p id="wtb-result-detail" class="wtb-result-detail"></p>
+            </div>
+          </section>
+
+          <section class="wtb-next" aria-labelledby="wtb-next-title">
+            <h2 id="wtb-next-title" class="wtb-h2">Next step</h2>
+            <p>Enrich the addresses of any search. Alert on recent malicious and suspicious ones:</p>
+            <pre class="wtb-code"><code id="wtb-example-alert">index=fw action=allowed
+| stats count, latest(_time) as last_event by src_ip
+| whatoblock field=src_ip
+| where wtb_verdict IN ("malicious", "suspicious") AND wtb_expired="false"</code></pre>
+            <div class="wtb-actions">
+              <button type="button" id="wtb-copy-alert" class="btn wtb-copy" aria-describedby="wtb-example-alert">Copy</button>
+              <a id="wtb-open-alert" class="wtb-link" href="#">Open in Search</a>
+            </div>
+            <p>Test the stored key at any time:</p>
+            <pre class="wtb-code"><code id="wtb-example-check">| whatoblockcheck</code></pre>
+            <div class="wtb-actions">
+              <button type="button" id="wtb-copy-check" class="btn wtb-copy" aria-describedby="wtb-example-check">Copy</button>
+              <a id="wtb-open-check" class="wtb-link" href="#">Open in Search</a>
+            </div>
+            <p id="wtb-copy-status" class="wtb-visually-hidden" role="status" aria-live="polite"></p>
+            <p class="wtb-muted">Roles that run <code>whatoblock</code> need the <code>list_storage_passwords</code> capability. Fields, limits and troubleshooting are in the app's README and in the <a class="wtb-link" href="https://whatoblock.com/documentation/ip-lookup-api" target="_blank" rel="noopener noreferrer">IP Intelligence API documentation</a>. Support: <a class="wtb-link" href="mailto:ops@whatoblock.com">ops@whatoblock.com</a></p>
+          </section>
         </div>
       </html>
     </panel>

@@ -1,6 +1,149 @@
-#wtb-setup { max-width: 720px; padding: 8px 0; }
-#wtb-setup label { display: block; margin: 12px 0 4px; font-weight: 600; }
-#wtb-setup input { width: 420px; max-width: 100%; }
-#wtb-setup button { margin-left: 8px; }
-#wtb-result.wtb-ok { color: #1a7f37; }
-#wtb-result.wtb-failed { color: #b42318; }
+/* Setup page of the whatoblock IP Intelligence App. Colours are taken from the surrounding Splunk
+   theme (light or dark) where possible: text inherits, lines and fills are translucent. */
+.wtb {
+    --wtb-accent: #0891b2;
+    --wtb-ok: #15803d;
+    --wtb-failed: #c2410c;
+    --wtb-line: rgba(127, 127, 127, 0.28);
+    --wtb-fill: rgba(127, 127, 127, 0.07);
+    max-width: 760px;
+    padding: 4px 0 24px;
+    font-size: 14px;
+    line-height: 1.55;
+}
+.wtb code {
+    font-size: 12.5px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--wtb-fill);
+}
+.wtb-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin: 4px 0 20px;
+}
+.wtb-mark {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    background: url(whatoblock_mark.png) center / contain no-repeat;
+}
+.wtb .wtb-title {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.25;
+}
+.wtb-sub {
+    margin: 2px 0 0;
+    opacity: 0.75;
+}
+.wtb-card {
+    border: 1px solid var(--wtb-line);
+    border-radius: 8px;
+    padding: 18px 20px 20px;
+    margin-bottom: 24px;
+}
+.wtb .wtb-h2 {
+    margin: 0 0 6px;
+    font-size: 16px;
+    font-weight: 600;
+}
+.wtb-muted {
+    opacity: 0.78;
+}
+.wtb-small {
+    font-size: 12.5px;
+    margin-top: 6px;
+}
+.wtb-state {
+    font-weight: 600;
+    margin: 10px 0 14px;
+}
+.wtb-label {
+    display: block;
+    font-weight: 600;
+    margin-bottom: 6px;
+}
+.wtb-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.wtb .wtb-input {
+    flex: 1 1 320px;
+    max-width: 460px;
+    height: 32px;
+    margin: 0;
+    padding: 4px 10px;
+    font-family: Menlo, Consolas, monospace;
+    font-size: 13px;
+}
+.wtb .btn {
+    margin: 0;
+}
+.wtb .btn:focus-visible,
+.wtb .wtb-input:focus-visible,
+.wtb .wtb-link:focus-visible {
+    outline: 2px solid var(--wtb-accent);
+    outline-offset: 2px;
+}
+.wtb-result {
+    display: none;
+    margin-top: 16px;
+    padding: 2px 0 2px 12px;
+    border-left: 3px solid var(--wtb-line);
+}
+.wtb-result.wtb-shown {
+    display: block;
+}
+.wtb-result.wtb-ok {
+    border-left-color: var(--wtb-ok);
+}
+.wtb-result.wtb-failed {
+    border-left-color: var(--wtb-failed);
+}
+.wtb-result-title {
+    margin: 0;
+    font-weight: 600;
+}
+.wtb-result-detail {
+    margin: 2px 0 0;
+}
+.wtb-result-detail:empty {
+    display: none;
+}
+.wtb-next p {
+    margin: 10px 0 6px;
+}
+.wtb-code {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: var(--wtb-fill);
+    border: 1px solid var(--wtb-line);
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: inherit;
+}
+.wtb-code code {
+    padding: 0;
+    background: none;
+    font-size: 12.5px;
+}
+.wtb-actions {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin: 8px 0 14px;
+}
+.wtb-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
