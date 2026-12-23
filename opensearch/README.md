@@ -21,7 +21,8 @@ headers. This tool uploads the feed as an `IOC_UPLOAD` source through the REST A
 ## Requirements
 
 - OpenSearch 3.x with the Security Analytics plugin, which the default distribution includes. Tested with
-  OpenSearch 3.10.1 and OpenSearch Dashboards 3.10.0 in December 2026.
+  OpenSearch 3.10.1 and OpenSearch Dashboards 3.10.0 in December 2026. Version 1.0.1 was tested again with
+  OpenSearch 3.10.1 against a mock feed.
 - Python 3.9 or later with `requests` 2.28 or later, on any host that reaches both the whatoblock API and
   OpenSearch.
 - A blocklist feed saved in the blocklist builder with the format Plain IP list and without /24 aggregation.
@@ -114,20 +115,35 @@ lists, and for how long, is set by the feed's settings in the builder, not by th
   (`plugins.security_analytics.ioc.max_indices_per_alias`). Scans read only the current one.
 - In our lab a feed of 150.000 addresses uploaded in 8 seconds. The upload is one request: keep
   `http.max_content_length` of OpenSearch, 100 MB by default, above about 200 bytes an address.
-- A failed download or a refused key leaves the source as it was and exits with status 2. A failed upload
-  exits with status 1 and is tried again on the next run.
+- An answer that is not a feed leaves the source as it was and exits with status 2: a refused key, an error,
+  a redirect, or a body that is not a plain feed, such as a feed saved in another format or an HTML page. The
+  tool never follows a redirect, so the key goes to the API host only. An empty body counts as an empty feed
+  only when the API says the feed has no entries.
+- A download that times out or cannot connect, and a failed upload, exit with status 1. The source keeps its
+  IOCs and the next run tries again.
 
 ## Troubleshooting
 
 - `feed not downloaded ... 401 invalid_api_key`: the key in the key file is wrong or was deleted.
 - `feed not downloaded ... 404 feed_not_found`: the feed code is wrong, or the feed belongs to another
   account.
+- `not_a_plain_feed`: the feed is saved in another format. Choose Plain IP list for it in the builder. Or a
+  proxy between this host and the API answered with its own page.
+- `redirect_not_followed`: something between this host and the API redirects the request. The API itself
+  never redirects a feed download.
 - `upload to OpenSearch failed: 403`: the OpenSearch user may not write threat intelligence sources.
 - `SSLError` or `certificate verify failed`: pass the authority of the OpenSearch certificate with
   `--ca-file`.
 - `networks left out`: turn off /24 aggregation for the feed in the builder.
 - No findings: the scan only reads documents indexed after it was created, and only the fields you mapped.
   Check that the field holds the address alone. Our lab used a field of the type `ip`.
+
+## Changes
+
+- 1.0.1 (December 2026): redirects are not followed. A body that is not a plain feed never replaces or removes
+  the source. An error answer with an unexpected body ends with status 2 instead of a crash. The tests use
+  documentation addresses only.
+- 1.0.0 (December 2026): first release.
 
 ## Tests
 

@@ -18,7 +18,7 @@ import time
 
 import requests
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 API_URL = "https://api.whatoblock.com"
 SOURCES_PATH = "/_plugins/_security_analytics/threat_intel/sources"
 MAX_RETRY_AFTER = 60
@@ -73,7 +73,11 @@ def main(argv=None):
     if feed["body"] is None:
         summary["changed"] = False
     else:
-        addresses, networks = parse_feed(feed["body"])
+        try:
+            addresses, networks = parse_feed(feed["body"], feed["entries"])
+        except FeedError as e:
+            print(f"feed not read, the source keeps its IOCs: {e}", file=sys.stderr)
+            return 2
         try:
             if addresses:
                 source_id = upload(opensearch, base, source_id, name, args.feed, addresses)
@@ -121,7 +125,8 @@ def fetch_feed(code, api_key, etag):
         headers["If-None-Match"] = etag
     url = f"{API_URL}/v1/blocklists/{code}/feed"
     for attempt in (1, 2):
-        response = requests.get(url, headers=headers, timeout=120)
+        # A redirect is never followed: it would send the key to another host.
+        response = requests.get(url, headers=headers, timeout=120, allow_redirects=False)
         if response.status_code in (429, 503) and attempt == 1:
             retry_after = response.headers.get("Retry-After", "")
             if retry_after.isdigit() and int(retry_after) <= MAX_RETRY_AFTER:
@@ -134,14 +139,37 @@ def fetch_feed(code, api_key, etag):
     if response.status_code != 200:
         try:
             error = response.json()
-        except ValueError:
+        except (ValueError, RecursionError):
+            error = None
+        if not isinstance(error, dict):
             error = {}
-        raise FeedError(response.status_code, error.get("code", "error"), error.get("message", ""))
-    return {"body": response.text, "etag": response.headers.get("ETag"), "status": status}
+        code = error.get("code")
+        message = error.get("message")
+        if response.is_redirect:
+            code, message = "redirect_not_followed", response.headers.get("Location", "")
+        raise FeedError(
+            response.status_code,
+            code if isinstance(code, str) else "error",
+            message if isinstance(message, str) else "",
+        )
+    content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+    if content_type != "text/plain":
+        raise FeedError(200, "not_a_plain_feed", f"Content-Type {content_type or 'missing'}")
+    return {
+        "body": response.text,
+        "etag": response.headers.get("ETag"),
+        "status": status,
+        "entries": response.headers.get("X-Feed-Entries"),
+    }
 
 
-def parse_feed(body):
-    """The single addresses of a plain feed, and how many network entries it held."""
+def parse_feed(body, entries=None):
+    """The single addresses of a plain feed, and how many network entries it held.
+
+    A line that is no address or network means the body is not a plain feed, and a body without
+    entries is only taken as an empty feed when the API says it has none. Either raises FeedError,
+    so that such a body never replaces or removes the source.
+    """
     addresses = []
     networks = 0
     for line in body.splitlines():
@@ -151,11 +179,13 @@ def parse_feed(body):
         try:
             network = ipaddress.ip_network(line, strict=False)
         except ValueError:
-            continue
+            raise FeedError(200, "not_a_plain_feed", "a line is not an address") from None
         if network.num_addresses == 1:
             addresses.append(str(network.network_address))
         else:
             networks += 1
+    if not addresses and not networks and entries != "0":
+        raise FeedError(200, "not_a_plain_feed", "no entries and no X-Feed-Entries: 0")
     return list(dict.fromkeys(addresses)), networks
 
 
