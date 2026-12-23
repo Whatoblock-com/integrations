@@ -28,6 +28,9 @@ ADDRESSES = [
     "198.51.100.134",
 ]
 
+# 120 documentation addresses, which as_public lets the tests treat as public.
+PACING_ADDRESSES = [f"198.51.100.{i}" for i in range(120)]
+
 
 @pytest.fixture
 def enrich(module, tmp_path, http, monkeypatch):
@@ -282,7 +285,7 @@ def test_indexer_failure_changes_nothing(enrich, http):
 
 def test_batches_are_paced(enrich, http, batch, clock):
     """The API takes about one request a second: batches are never sent back to back."""
-    enrich.findings(*[f"222.140.{i // 200}.{i % 200}" for i in range(120)])
+    enrich.findings(*PACING_ADDRESSES)
     template = next(entry for entry in batch["results"] if entry["verdict"] == "not_seen")
 
     def answer(request):
@@ -557,7 +560,8 @@ def test_spellings_of_one_address_are_sent_once(enrich, http, batch, clock, spel
     (line,) = enrich.lines()
     assert line["ip"] == "203.0.113.96" and line["verdict"] == "malicious"
     state = json.loads(enrich.state.read_text())
-    assert set(state["addresses"]) == {"203.0.113.96", *spellings}
+    assert list(state["addresses"]) == ["203.0.113.96"]
+    assert state["addresses"]["203.0.113.96"]["spellings"] == sorted({"203.0.113.96", *spellings})
     assert state["refused"] == {}
 
 
@@ -647,3 +651,57 @@ def test_sample_hashes_in_the_fixtures_are_placeholders():
     for sample in samples:
         for key in ("sha256", "md5", "sha1"):
             assert len(set(sample[key])) == 1, (key, sample[key])
+
+
+def test_another_spelling_within_the_hour_costs_no_lookup(enrich, http, batch, clock):
+    """Answers are kept by the address the API answers for, not by the spelling."""
+    http.add_callback("POST", API, callback=answer_from(batch))
+    enrich.findings("203.0.113.96")
+    enrich.run()
+    clock.now += 60
+    enrich.findings("::ffff:203.0.113.96", "2002:cb00:7160::1")
+    assert enrich.run() == 0
+    assert len(_api_calls(http)) == 1
+    known = json.loads(enrich.state.read_text())["addresses"]
+    assert known["203.0.113.96"]["spellings"] == [
+        "2002:cb00:7160::1",
+        "203.0.113.96",
+        "::ffff:203.0.113.96",
+    ]
+    assert list(known) == ["203.0.113.96"]
+
+
+def test_state_of_1_1_1_is_keyed_by_the_api_form(enrich, http, clock):
+    entry = {"verdict": "malicious", "valid_until": "2027-01-05T02:00:00Z", "checked": clock.now}
+    enrich.state.write_text(
+        json.dumps(
+            {
+                "until": clock.now - 60,
+                "addresses": {"203.0.113.96": entry, "::ffff:203.0.113.96": entry},
+                "pending": {},
+                "quota_until": 0,
+                "refused": {"::ffff:203.0.113.64": clock.now - 60},
+            }
+        )
+    )
+    enrich.findings("::ffff:203.0.113.96", "203.0.113.64")
+    assert enrich.run() == 0
+    assert len(_api_calls(http)) == 0
+    state = json.loads(enrich.state.read_text())
+    assert state["addresses"] == {
+        "203.0.113.96": dict(entry, spellings=["203.0.113.96", "::ffff:203.0.113.96"])
+    }
+    assert state["refused"] == {"203.0.113.64": clock.now - 60}
+
+
+def test_list_rules_hold_every_spelling(module, clock):
+    known = {
+        "203.0.113.96": {
+            "verdict": "malicious",
+            "valid_until": "2027-01-05T02:00:00Z",
+            "checked": clock.now,
+            "spellings": ["203.0.113.96", "::ffff:203.0.113.96"],
+        }
+    }
+    (rule,) = module.list_rules(known, clock.now).values()
+    assert rule["detection"]["selection"]["source.ip"] == ["203.0.113.96", "::ffff:203.0.113.96"]

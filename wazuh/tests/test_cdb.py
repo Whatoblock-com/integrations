@@ -81,6 +81,9 @@ ADDRESSES = [
     "198.51.100.134",
 ]
 
+# 120 documentation addresses, which as_public lets the tests treat as public.
+PACING_ADDRESSES = [f"198.51.100.{i}" for i in range(120)]
+
 
 def test_list_holds_current_verdicts(cdb, api, batch):
     api.post(API, json=batch)
@@ -222,7 +225,7 @@ def test_rate_limited_batch_is_retried_with_the_same_idempotency_key(cdb, api, b
 
 def test_batches_follow_batch_size(cdb, api, batch):
     api.post(API, json=batch)
-    cdb.add_alerts(*[f"222.140.{i // 200}.{i % 200}" for i in range(120)])
+    cdb.add_alerts(*PACING_ADDRESSES)
     cdb.run("--batch-size", "50")
     assert [len(cdb.sent(i)) for i in range(3)] == [50, 50, 20]
 
@@ -279,7 +282,7 @@ def test_reload_needs_api_credentials(cdb, monkeypatch, capsys):
 def test_batches_are_paced(cdb, api, batch, clock):
     """The API takes about one request a second: batches are never sent back to back."""
     api.post(API, json=batch)
-    cdb.add_alerts(*[f"222.140.{i // 200}.{i % 200}" for i in range(120)])
+    cdb.add_alerts(*PACING_ADDRESSES)
     cdb.run("--batch-size", "50")
     assert len(api.calls) == 3
     assert len(clock.slept) == 2
@@ -674,3 +677,47 @@ def test_unexpected_server_api_answer_is_a_failed_reload(cdb, api, batch, monkey
     cdb.add_alerts("203.0.113.96")
     assert cdb.run("--reload") == 1
     assert json.loads(cdb.state.read_text())["reload_pending"] is True
+
+
+def test_another_spelling_within_the_hour_costs_no_lookup(cdb, api, batch, clock):
+    """Answers are kept by the address the API answers for, not by the spelling."""
+    api.post(API, json=batch)
+    cdb.add_alerts("203.0.113.96")
+    cdb.run()
+    clock.now += 60
+    cdb.add_alerts("::ffff:203.0.113.96", "2002:cb00:7160::1")
+    assert cdb.run() == 0
+    assert len(api.calls) == 1
+    assert cdb.list.read_text() == (
+        '"2002:cb00:7160::1":malicious\n203.0.113.96:malicious\n"::ffff:203.0.113.96":malicious\n'
+    )
+    known = json.loads(cdb.state.read_text())["addresses"]
+    assert list(known) == ["203.0.113.96"]
+
+
+def test_state_of_1_1_1_is_keyed_by_the_api_form(cdb, api, batch, clock):
+    """1.1.1 kept one entry per spelling: both spellings become one entry, nothing is asked."""
+    entry = {"verdict": "malicious", "valid_until": "2027-01-05T02:00:00Z", "checked": clock.now}
+    cdb.state.write_text(
+        json.dumps(
+            {
+                "alerts": {},
+                "addresses": {
+                    "203.0.113.96": dict(entry, checked=clock.now - 100),
+                    "::ffff:203.0.113.96": entry,
+                    "10.0.0.5": entry,
+                },
+                "pending": [],
+                "refused": {"::ffff:203.0.113.64": clock.now - 60},
+            }
+        )
+    )
+    cdb.add_alerts("203.0.113.96", "203.0.113.64")
+    assert cdb.run() == 0
+    assert len(api.calls) == 0
+    state = json.loads(cdb.state.read_text())
+    assert state["addresses"] == {
+        "203.0.113.96": dict(entry, spellings=["203.0.113.96", "::ffff:203.0.113.96"])
+    }
+    assert state["refused"] == {"203.0.113.64": clock.now - 60}
+    assert cdb.list.read_text() == '203.0.113.96:malicious\n"::ffff:203.0.113.96":malicious\n'

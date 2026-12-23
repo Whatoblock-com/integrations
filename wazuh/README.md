@@ -176,7 +176,7 @@ The list holds one line per address, `address:verdict`. IPv6 keys are quoted.
 | suspicious | While its `valid_until` lies ahead | 101311, level 7 |
 | known_service | For a day after the lookup | 101312, level 2, which quiets failed logins, web and attack alerts. Never applied to a successful login |
 | not_seen | Not listed | none |
-| not checked | The earlier line stays, the next run tries again, after an hour for `bad_response` | none |
+| not checked | The earlier line stays and the next run tries again. After `bad_response` the address is asked for again only when an alert or `--file` names it an hour later or more | none |
 
 The rules apply to alerts of the groups `authentication_failed`, `authentication_success`, `web` and
 `attack`, and read the decoded field `srcip`. Change `<if_group>` and the `field` of `<list>` for other
@@ -203,8 +203,8 @@ decoders.
 - Integrations run as the wazuh user, which cannot write to `/var/ossec/var`. The answer cache is
   `/var/ossec/tmp/whatoblock-cache.db`, which the manager empties when it restarts.
 - Numbers in the event, such as the score, are strings in the alert.
-- The address is used as the alert wrote it. A list key matches only the same spelling, which is the one
-  the builder read from the alerts.
+- A list key matches only the same text, so the list holds a line for every spelling the alerts wrote
+  (`192.0.2.1`, `::ffff:192.0.2.1`). All spellings of one address share one lookup an hour.
 
 ## Troubleshooting
 
