@@ -4,7 +4,7 @@
   "content-type": "application/json"
  },
  "body": {
-  "ip": "2605:a140:2087:4287::1",
+  "ip": "2001:db8:2087:4287::1",
   "seen": true,
   "verdict": "suspicious",
   "score": 5,
@@ -40,8 +40,8 @@
   "web_crawler": false,
   "country": "US",
   "asn": {
-   "number": 40021,
-   "name": "Contabo Inc"
+   "number": 64501,
+   "name": "Example Network 6"
   },
   "hostname": null,
   "usage": null,
@@ -81,7 +81,7 @@
   "in_your_feeds": [],
   "feeds_unavailable": [],
   "prefix64": {
-   "prefix": "2605:a140:2087:4287::/64",
+   "prefix": "2001:db8:2087:4287::/64",
    "seen": 1,
    "verdicts": {
     "malicious": 0,

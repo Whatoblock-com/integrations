@@ -4,7 +4,7 @@
   "author": "whatoblock",
   "url": "https://github.com/Whatoblock-com/integrations",
   "license": "APLv2",
-  "description": "Get the verdict, reasons and evidence for an IP address from the whatoblock IP Intelligence API.",
+  "description": "Get the verdict, score, reasons and evidence for an IP address from the whatoblock IP Intelligence API.",
   "dataTypeList": ["ip"],
   "command": "Whatoblock/whatoblock_analyzer.py",
   "baseConfig": "Whatoblock",
@@ -29,5 +29,15 @@
   "subscription_required": true,
   "free_subscription": true,
   "integration_type": "external_api",
-  "service_homepage": "https://whatoblock.com"
+  "service_homepage": "https://whatoblock.com",
+  "service_logo": {
+    "path": "assets/whatoblock-logo.png",
+    "caption": "logo"
+  },
+  "screenshots": [
+    {
+      "path": "assets/whatoblock-long-report.png",
+      "caption": "Whatoblock_IPLookup long report with a sample answer"
+    }
+  ]
 }

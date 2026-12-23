@@ -9,15 +9,21 @@
   <div class="panel-body">
     <dl class="dl-horizontal">
       <dt>Verdict</dt>
-      <dd><strong>{{content.verdict}}</strong></dd>
-      <dt>Score</dt>
-      <dd>{{content.score}} <span class="text-muted">(ranks addresses within one verdict)</span></dd>
+      <dd>
+        <span class="label"
+          ng-class="{'malicious': 'label-danger', 'suspicious': 'label-warning', 'known_service': 'label-success'}[content.verdict] || 'label-info'">{{content.verdict}}</span>
+      </dd>
+      <dt ng-if="content.verdict == 'malicious' || content.verdict == 'suspicious'">Score</dt>
+      <dd ng-if="content.verdict == 'malicious' || content.verdict == 'suspicious'">{{content.score}} <span class="text-muted">(ranks addresses within one verdict)</span></dd>
       <dt>Reasons</dt>
       <dd>{{content.reasons.join(', ') || '-'}}</dd>
       <dt ng-if="content.earlier_reasons.length">Earlier reasons</dt>
       <dd ng-if="content.earlier_reasons.length">{{content.earlier_reasons.join(', ')}}</dd>
       <dt>Valid until</dt>
-      <dd>{{content.valid_until || '-'}}</dd>
+      <dd>
+        {{content.valid_until || '-'}}
+        <span class="text-muted" ng-if="content.valid_until">(the verdict holds until this time, when it has passed run the analyzer again)</span>
+      </dd>
       <dt>First and last seen</dt>
       <dd>{{content.first_seen || '-'}} to {{content.last_seen || '-'}}</dd>
       <dt>Window</dt>

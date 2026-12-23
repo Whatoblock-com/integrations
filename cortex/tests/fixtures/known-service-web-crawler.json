@@ -4,7 +4,7 @@
   "content-type": "application/json"
  },
  "body": {
-  "ip": "66.249.72.33",
+  "ip": "198.51.100.23",
   "seen": true,
   "verdict": "known_service",
   "score": 0,
@@ -39,10 +39,10 @@
   "web_crawler": true,
   "country": "US",
   "asn": {
-   "number": 15169,
-   "name": "Google LLC"
+   "number": 64501,
+   "name": "Example Network 6"
   },
-  "hostname": "crawl-66-249-72-33.googlebot.com",
+  "hostname": "crawler.example.net",
   "usage": {
    "type": "hosting",
    "confidence": "high"
@@ -505,7 +505,7 @@
     }
    ]
   },
-  "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=66.249.72.33",
+  "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=198.51.100.23",
   "as_of": {
    "lookup_snapshot": "2026-12-17T10:00:00Z",
    "feed_generation": {

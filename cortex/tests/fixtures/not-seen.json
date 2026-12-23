@@ -4,7 +4,7 @@
   "content-type": "application/json"
  },
  "body": {
-  "ip": "193.0.14.129",
+  "ip": "198.51.100.22",
   "seen": false,
   "verdict": "not_seen",
   "score": 0,
@@ -36,10 +36,10 @@
   "web_crawler": false,
   "country": "NL",
   "asn": {
-   "number": 25152,
-   "name": "Reseaux IP Europeens Network Coordination Centre (RIPE NCC)"
+   "number": 64502,
+   "name": "Example Network 7"
   },
-  "hostname": "k.root-servers.net",
+  "hostname": "ns.example.net",
   "usage": {
    "type": "hosting",
    "confidence": "high"
@@ -68,7 +68,7 @@
    "countries": [],
    "industries": []
   },
-  "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=193.0.14.129",
+  "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=198.51.100.22",
   "as_of": {
    "lookup_snapshot": "2026-12-17T10:00:00Z",
    "feed_generation": {

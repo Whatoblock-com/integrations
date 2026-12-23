@@ -4,7 +4,7 @@
   "content-type": "application/json"
  },
  "body": {
-  "ip": "136.158.30.165",
+  "ip": "198.51.100.30",
   "seen": true,
   "verdict": "suspicious",
   "score": 27,
@@ -42,10 +42,10 @@
   "web_crawler": false,
   "country": "PH",
   "asn": {
-   "number": 17639,
-   "name": "ComClark Network & Technology Corp"
+   "number": 64498,
+   "name": "Example Network 3"
   },
-  "hostname": "165.30.158.136.convergeict.com",
+  "hostname": "host-3.example.net",
   "usage": {
    "type": "isp",
    "confidence": "high"
@@ -56,30 +56,30 @@
   "c2": {
    "role": "client",
    "downloads_from": [
-    "45.58.184.12",
-    "172.245.145.169"
+    "203.0.113.12",
+    "203.0.113.169"
    ],
    "botnet_ids": [
-    "42b570cc-5782-5d01-aad5-f1056dc745a1",
-    "dcab32d8-0037-5094-9bbb-9dc0f47f2477"
+    "e61aebb0-a93f-52d9-8811-37c329668440",
+    "f093f042-7710-596b-ba79-76fd435ac5d9"
    ],
    "botnet_ids_total": 2,
    "samples": [
     {
-     "sha256": "2371a00ddd8b0a220b818aaed2cfa0a7453a35662579005113445e686ae23216",
-     "md5": "808c722e8a8c165b817196f050f70d39",
-     "sha1": "104c7633f2320b8d1385132a36e36a24536309e4",
-     "c2_ip": "45.58.184.12",
-     "botnet_id": "42b570cc-5782-5d01-aad5-f1056dc745a1",
+     "sha256": "a5bb10eb6bdc95823faeb67d6545b23e0f9ab45fc9ec31eba52c13dfaff8ade7",
+     "md5": "dc8408b2861e12618292b58dfa4fb551",
+     "sha1": "c93bcf4e03b402e6c8bc9e2be97bb1fc09b865b7",
+     "c2_ip": "203.0.113.12",
+     "botnet_id": "e61aebb0-a93f-52d9-8811-37c329668440",
      "events": 3,
      "last_seen": "2026-12-08T00:00:00Z"
     },
     {
-     "sha256": "2371a00ddd8b0a220b818aaed2cfa0a7453a35662579005113445e686ae23216",
-     "md5": "808c722e8a8c165b817196f050f70d39",
-     "sha1": "104c7633f2320b8d1385132a36e36a24536309e4",
-     "c2_ip": "172.245.145.169",
-     "botnet_id": "dcab32d8-0037-5094-9bbb-9dc0f47f2477",
+     "sha256": "a5bb10eb6bdc95823faeb67d6545b23e0f9ab45fc9ec31eba52c13dfaff8ade7",
+     "md5": "dc8408b2861e12618292b58dfa4fb551",
+     "sha1": "c93bcf4e03b402e6c8bc9e2be97bb1fc09b865b7",
+     "c2_ip": "203.0.113.169",
+     "botnet_id": "f093f042-7710-596b-ba79-76fd435ac5d9",
      "events": 1,
      "last_seen": "2026-12-05T17:00:00Z"
     }
@@ -152,7 +152,7 @@
     }
    ]
   },
-  "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=136.158.30.165",
+  "evidence_url": "https://whatoblock.com/tcp-udp-scanner/ip?q=198.51.100.30",
   "as_of": {
    "lookup_snapshot": "2026-12-17T10:00:00Z",
    "feed_generation": {
