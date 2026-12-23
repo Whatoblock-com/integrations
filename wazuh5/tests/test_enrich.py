@@ -1,3 +1,4 @@
+import contextlib
 import fcntl
 import importlib.util
 import json
@@ -632,12 +633,35 @@ def test_negative_retry_after_on_quota_exhausted_sets_no_reset(enrich, http, clo
     assert json.loads(enrich.state.read_text())["quota_until"] == 0
 
 
-@pytest.mark.parametrize("body", [NESTED, b"not json"])
+@pytest.mark.parametrize("body", [b"[" * 100000, b"not json"])
 def test_indexer_answer_that_is_not_json_is_an_indexer_error(module, http, body):
     http.get(f"{INDEXER}/x", body=body)
     indexer = module.Indexer(INDEXER, ("user", "password"), True)
     with pytest.raises(module.IndexerError):
         indexer.request("GET", "/x")
+
+
+def test_indexer_answer_nested_too_deep_to_read_is_an_indexer_error(module, http, monkeypatch):
+    real_loads = json.loads
+
+    def loads(text, *args, **kwargs):
+        if text == '["too deep"]':
+            raise RecursionError
+        return real_loads(text, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", loads)
+    http.get(f"{INDEXER}/x", body=b'["too deep"]')
+    indexer = module.Indexer(INDEXER, ("user", "password"), True)
+    with pytest.raises(module.IndexerError):
+        indexer.request("GET", "/x")
+
+
+def test_deeply_nested_indexer_answer_is_read_or_an_indexer_error(module, http):
+    # Python 3.14 and later read this depth, older versions stop with RecursionError.
+    http.get(f"{INDEXER}/x", body=NESTED)
+    indexer = module.Indexer(INDEXER, ("user", "password"), True)
+    with contextlib.suppress(module.IndexerError):
+        assert isinstance(indexer.request("GET", "/x"), list)
 
 
 def test_sample_hashes_in_the_fixtures_are_placeholders():
