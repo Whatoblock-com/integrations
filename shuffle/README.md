@@ -76,16 +76,20 @@ hostname, and a private, reserved or documentation address are not sent: the exe
 
 | Node | Runs when | `decision` |
 |---|---|---|
-| `malicious` | the verdict is malicious | `block` |
+| `malicious` | the verdict is malicious and its `valid_until` lies ahead | `block` |
+| `malicious_expired` | the verdict is malicious and its `valid_until` has passed | `context` |
 | `suspicious` | the verdict is suspicious and its `valid_until` lies ahead | `review` |
-| `suspicious_expired` | the verdict is suspicious and its `valid_until` has passed. The API can answer with a `valid_until` that passed shortly before, in the minutes before its next update | `context` |
+| `suspicious_expired` | the verdict is suspicious and its `valid_until` has passed | `context` |
 | `known_service` | the verdict is known_service, a scanner project, crawler, resolver or CDN we recognise | `suppress` |
 | `not_checked` | the API answered anything but 200, did not answer, or the answer did not come from `https://api.whatoblock.com/v1/ip/`, for example after a redirect | `not_checked` |
 | none | the verdict is not_seen, or `data.srcip` holds no single public address | |
 
+The API can answer with a `valid_until` that passed shortly before, in the minutes before its next update. Treat
+such a verdict as expired: it is no reason to block.
+
 The branches test the verdict and never the score.
 
-The five end nodes are Shuffle Tools `repeat_back_to_me` actions that return what the next step needs:
+The six end nodes are Shuffle Tools `repeat_back_to_me` actions that return what the next step needs:
 
 ```json
 {
@@ -124,7 +128,7 @@ TheHive alert, a ticket or a chat message.
   its API and UI hide it. Limit who can read that database, and revoke the key when you remove Shuffle.
 - The webhook takes unauthenticated POST requests, and the Wazuh integration cannot add a header. Keep the
   Shuffle port reachable from the Wazuh manager only.
-- `suspicious_current` compares `valid_until` with the time of the execution in UTC.
+- `malicious_current` and `suspicious_current` compare `valid_until` with the time of the execution in UTC.
 - The workflow refers to the nodes by their labels, such as `$lookup.body.verdict`. Renaming a node breaks
   the branches after it.
 
@@ -142,8 +146,15 @@ TheHive alert, a ticket or a chat message.
 - Nothing runs: open the workflow, Debug, and check the executions. A branch condition that was not met is
   shown as a skipped node with its reason. `check_address` shows why an address was not sent.
 
+## Tests
+
+`tests/test_workflow.py` follows the branches of the exported workflow for each kind of answer, offline. It needs
+pytest only: run `pytest` in this folder.
+
 ## Changes
 
+- December 2026: a malicious answer whose `valid_until` has passed ends in the new node `malicious_expired` with
+  the decision `context` instead of `block`. To update, delete the old workflow and import this one.
 - December 2026: the app uses Bearer auth and the lookup checks the TLS certificate. `check_address` sends
   only a single globally routable address. Only a 200 from `https://api.whatoblock.com/v1/ip/` reaches a
   verdict branch. `not_checked` now fills `retry_after`. To update, create the app again as in Create

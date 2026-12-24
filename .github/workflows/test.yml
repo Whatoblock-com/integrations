@@ -42,6 +42,9 @@ jobs:
           - dir: opensearch
             python: "3.10"
             install: pip install -r requirements-test.txt
+          - dir: shuffle
+            python: "3.10"
+            install: pip install pytest ruff
     defaults:
       run:
         working-directory: ${{ matrix.dir }}
