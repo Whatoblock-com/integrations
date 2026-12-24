@@ -107,9 +107,10 @@ python3 -m venv /opt/whatoblock-elastic
 | `--field FIELD` | `source.ip` | Address field, repeat for more, for example `--field source.ip --field destination.ip` |
 | `--since TIME` | `now-1h` | Events since this time, in Elasticsearch date math |
 | `--file PATH` | | Take addresses from a file, one per line, instead of events |
-| `--max-addresses N` | `1000` | Look up at most N addresses per run, the most frequent first. At least 1 |
+| `--max-addresses N` | `1000` | Look up at most N addresses per run, the ones left from the last run first, then the most frequent. At least 1 |
 | `--include-suspicious` | off | Also keep suspicious answers as indicators while their `valid_until` lies ahead |
 | `--index NAME` | `whatoblock-indicators` | Indicator index |
+| `--state-dir DIR` | `/var/lib/whatoblock-elastic` | Where the addresses that were not checked are kept for the next run |
 | `--batch-size N` | `50` | Addresses per request, from 1 to 1000 and up to your plan's addresses per request |
 
 Only globally routable addresses are looked up, by the same rules the API applies. Private, shared,
@@ -158,6 +159,14 @@ The indicator document holds the ECS fields `event.kind: enrichment`, `event.cat
   destination, which costs far more lookups.
 - Each run looks up every address of the last hour again, as the answers are meant to be reused for an
   hour at most. `--max-addresses` caps the cost of a busy hour.
+- When the allowance or a limit ends a run early, or the API cannot be reached, the addresses not checked
+  are kept in `--state-dir` and go first on the next run. A plan smaller than your traffic then gets
+  through them over several runs. When new addresses keep coming faster than the plan answers
+  them, lookups fall behind: take fewer events with `--events`, or use a larger
+  [API plan](https://whatoblock.com/pricing#api-plans).
+- The account that runs the script needs to write to `--state-dir`. The script creates it when it can,
+  and only logs a warning when it cannot. Each `--index` with its `--events` and `--field`, or its
+  `--file`, keeps its own state there.
 - The answers of each batch are written as soon as the batch is answered. When a later batch fails,
   the batches answered before it are kept and the run stops asking.
 - A batch whose answer is lost or cut short on the way is sent once more with the same
@@ -172,7 +181,7 @@ The indicator document holds the ECS fields `event.kind: enrichment`, `event.cat
 | Exit status | Meaning |
 |---|---|
 | 0 | Every address was checked. Addresses that are not globally routable were skipped |
-| 2 | Some addresses were not checked. Their indicators stay as they were and the next run tries again |
+| 2 | Some addresses were not checked. Their indicators stay as they were, and the next run asks for them first |
 | 1 | Elasticsearch could not be read or refused some indicator writes, or the `--file` could not be read |
 
 A wrong option or a missing environment variable also ends with status 2, after the usage message.

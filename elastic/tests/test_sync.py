@@ -1,12 +1,15 @@
 import ipaddress
+import json
+import threading
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import elasticsearch
 import pytest
 
 from whatoblock_elastic import addresses as waddresses
 from whatoblock_elastic import sync as wsync
-from whatoblock_elastic.api import Lookup
+from whatoblock_elastic.api import Client, Lookup
 
 # The fixtures were recorded on 17 December 2026 around 10:35 UTC.
 NOW = datetime(2026, 12, 17, 11, 0, tzinfo=timezone.utc)
@@ -376,7 +379,7 @@ def run(monkeypatch, tmp_path):
         path.write_text("\n".join(lines) + "\n")
         monkeypatch.setattr(wsync, "Elasticsearch", lambda *args, **kwargs: es)
         monkeypatch.setattr(wsync, "Client", lambda *args, **kwargs: client)
-        return wsync.main(["--file", str(path)])
+        return wsync.main(["--file", str(path), "--state-dir", str(tmp_path / "state")])
 
     return start
 
@@ -414,3 +417,116 @@ def test_exit_1_when_the_file_cannot_be_read(monkeypatch, tmp_path, caplog):
     monkeypatch.setattr(wsync, "Elasticsearch", lambda *args, **kwargs: FakeElasticsearch())
     assert wsync.main(["--file", str(tmp_path / "missing.txt")]) == 1
     assert "could not read" in caplog.text
+
+
+@pytest.fixture
+def small_plan(monkeypatch, batch):
+    """main() against a local API that answers at most `room` addresses a run, one at a time."""
+    api = {"room": 0, "answered": []}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            ips = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["ips"]
+            if len(ips) <= api["room"]:
+                api["room"] -= len(ips)
+                api["answered"] += ips
+                results = [dict(batch["198.51.100.10"], ip=ip, input=ip) for ip in ips]
+                status, body = 200, {"results": results}
+            else:
+                status, body = 429, {"code": "rate_limited", "message": "Too many requests."}
+            raw = json.dumps(body).encode()
+            self.send_response(status)
+            if status == 429:
+                self.send_header("Retry-After", "3000")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    for name in ("ELASTICSEARCH_URL", "ELASTICSEARCH_API_KEY", "WHATOBLOCK_API_KEY"):
+        monkeypatch.setenv(name, "x")
+    url = f"http://127.0.0.1:{httpd.server_address[1]}"
+    monkeypatch.setattr(wsync, "Client", lambda key, batch_size: Client(key, url, batch_size))
+
+    def start(es, room, *options):
+        monkeypatch.setattr(wsync, "Elasticsearch", lambda *args, **kwargs: es)
+        api["room"], api["answered"] = room, []
+        status = wsync.main(["--batch-size", "2", *options])
+        return status, api["answered"]
+
+    yield start
+    httpd.shutdown()
+
+
+def events(*addresses):
+    """A cluster whose events hold these addresses, the first the most often."""
+    counts = range(len(addresses), 0, -1)
+    buckets = [{"key": a, "doc_count": n} for a, n in zip(addresses, counts, strict=True)]
+    return FakeElasticsearch(buckets={"f0": buckets})
+
+
+IPS = [f"198.51.100.{i}" for i in range(6)]
+
+
+def test_addresses_not_checked_go_first_on_the_next_run(small_plan, monkeypatch, tmp_path):
+    monkeypatch.setattr(wsync, "STATE_DIR", str(tmp_path), raising=False)
+    # The events hold the same addresses every hour, and the plan answers a third of them.
+    runs = [small_plan(events(*IPS), room=2) for _ in range(4)]
+    assert [answered for _, answered in runs] == [IPS[:2], IPS[2:4], IPS[4:], IPS[:2]]
+    assert {status for status, _ in runs} == {2}
+
+
+def test_left_addresses_are_asked_for_when_the_events_are_gone(small_plan, tmp_path):
+    options = ["--state-dir", str(tmp_path / "state")]
+    small_plan(events(*IPS[:4]), 2, *options)
+    status, answered = small_plan(events(IPS[5]), 10, *options)
+    assert (status, answered) == (0, [IPS[2], IPS[3], IPS[5]])
+    # Nothing is left now.
+    assert small_plan(events(IPS[0]), 10, *options) == (0, [IPS[0]])
+
+
+def test_max_addresses_holds_with_addresses_left(small_plan, tmp_path):
+    options = ["--state-dir", str(tmp_path), "--max-addresses", "4"]
+    small_plan(events(*IPS[:4]), 2, *options)
+    assert small_plan(events(IPS[4], IPS[5], IPS[0]), 10, *options)[1] == [*IPS[2:4], *IPS[4:]]
+
+
+def test_each_job_keeps_its_own_addresses(small_plan, tmp_path):
+    options = ["--state-dir", str(tmp_path)]
+    small_plan(events(*IPS[:4]), 2, *options)
+    other = small_plan(events(IPS[5]), 10, *options, "--field", "destination.ip")
+    assert other == (0, [IPS[5]])
+    assert small_plan(events(), 10, *options) == (0, IPS[2:4])
+
+
+def test_only_addresses_the_api_did_not_get_to_are_kept(tmp_path):
+    path = str(tmp_path / "pending.json")
+    unchecked = {
+        "a": "rate_limited",
+        "b": "invalid_ip",
+        "c": "quota_exhausted",
+        "d": "bad_response",
+        "e": "unavailable",
+        "f": "client_error",
+    }
+    wsync.save_pending(path, unchecked)
+    assert wsync.load_pending(path) == ["a", "c", "e"]
+
+
+@pytest.mark.parametrize("content", ["", "{", "{}", "[1, null]", "7"])
+def test_a_broken_state_file_is_no_failure(tmp_path, content):
+    path = tmp_path / "pending.json"
+    path.write_text(content)
+    assert wsync.load_pending(str(path)) == []
+
+
+def test_a_state_that_cannot_be_written_is_a_warning(small_plan, tmp_path, caplog):
+    blocked = tmp_path / "file"
+    blocked.write_text("")
+    options = ["--state-dir", str(blocked)]
+    assert small_plan(events(*IPS[:2]), 10, *options) == (0, IPS[:2])
+    assert "could not write" in caplog.text

@@ -2,10 +2,13 @@
 
 Each indicator document has the address as its _id, so a later lookup replaces the verdict, and an
 address whose verdict dropped or expired loses its indicator. Addresses the API could not check
-keep whatever they had before.
+keep whatever they had before. When the API refuses or fails partway, the rest is kept in a state
+file and asked for first on the next run, so a plan smaller than the traffic still reaches them all.
 """
 
 import argparse
+import hashlib
+import json
 import logging
 import os
 import sys
@@ -26,6 +29,10 @@ FEED = {
     "name": "whatoblock IP Intelligence",
     "reference": "https://whatoblock.com/documentation/ip-lookup-api",
 }
+STATE_DIR = "/var/lib/whatoblock-elastic"
+# Reasons that lie in the address or in its answer. Asking for these first again could hold up the
+# rest, so they wait until they come up in the events or the file again.
+NOT_KEPT = {"invalid_ip", "bad_response", "client_error"}
 CONFIDENCE = {"malicious": "High", "suspicious": "Medium"}
 # Left out of the aggregation so they do not take the places of public addresses. Each holds only
 # addresses that are not globally routable (see addresses.py), which are never looked up. The
@@ -156,6 +163,44 @@ def addresses_from_file(path, limit):
             seen.add(address)
             addresses.append(address)
     return addresses[:limit]
+
+
+def pending_file(state_dir, *job):
+    """The state file of one job. Jobs that differ in index or source keep their own."""
+    name = hashlib.sha256(json.dumps(job).encode()).hexdigest()[:16]
+    return os.path.join(state_dir, f"pending-{name}.json")
+
+
+def load_pending(path):
+    """The addresses an earlier run left unchecked, none when the file is missing or unreadable."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            pending = json.load(f)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, RecursionError) as e:
+        log.warning("could not read %s: %s", path, type(e).__name__)
+        return []
+    if not isinstance(pending, list):
+        return []
+    return [address for address in pending if isinstance(address, str)]
+
+
+def save_pending(path, unchecked):
+    """Keep the addresses the API did not get to, in the order they were asked for."""
+    pending = [address for address, reason in unchecked.items() if reason not in NOT_KEPT]
+    tmp = f"{path}.tmp"
+    try:
+        os.makedirs(os.path.dirname(path) or ".", mode=0o700, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(pending, f)
+        os.replace(tmp, path)
+    except OSError as e:
+        log.warning(
+            "could not write %s: %s. The next run does not know which addresses are left",
+            path,
+            e.strerror or type(e).__name__,
+        )
 
 
 def is_current(answer, verdicts, now):
@@ -356,7 +401,8 @@ def main(argv=None):
         type=_whole_number(1),
         default=1000,
         metavar="N",
-        help="look up at most N addresses, the most frequent first (default: %(default)s)",
+        help="look up at most N addresses, the ones left from the last run first, then the most "
+        "frequent (default: %(default)s)",
     )
     parser.add_argument(
         "--include-suspicious",
@@ -371,6 +417,12 @@ def main(argv=None):
         metavar="N",
         help=f"addresses per request, up to your plan's limit and at most {MAX_BATCH_SIZE} "
         "(default: %(default)s)",
+    )
+    parser.add_argument(
+        "--state-dir",
+        default=STATE_DIR,
+        metavar="DIR",
+        help="where the addresses not checked are kept for the next run (default: %(default)s)",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = parser.parse_args(argv)
@@ -394,6 +446,10 @@ def main(argv=None):
     )
     client = Client(os.environ["WHATOBLOCK_API_KEY"], batch_size=args.batch_size)
 
+    fields = args.field or ["source.ip"]
+    source = ["file", os.path.abspath(args.file)] if args.file else ["events", args.events, *fields]
+    state = pending_file(args.state_dir, args.index, *source)
+
     if args.file:
         try:
             addresses = addresses_from_file(args.file, args.max_addresses)
@@ -402,16 +458,20 @@ def main(argv=None):
             return 1
     try:
         if not args.file:
-            fields = args.field or ["source.ip"]
             addresses = addresses_from_events(
                 es, args.events, fields, args.since, args.max_addresses
             )
+        pending = load_pending(state)
+        if pending:
+            log.info("%d addresses left from the last run go first", len(pending))
+        addresses = list(dict.fromkeys(pending + addresses))[: args.max_addresses]
         ensure_index(es, args.index)
         counts, unchecked = sync(es, client, addresses, args.index, args.include_suspicious)
     except (elasticsearch.ApiError, elasticsearch.TransportError) as e:
         # Indicators written before this stay. The next run looks the addresses up again.
         log.error("Elasticsearch failed: %s", e)
         return 1
+    save_pending(state, unchecked)
     log.info(
         "answered %d addresses: %d malicious, %d suspicious, %d known_service, %d not_seen, "
         "indicators written %d, removed %d, expired %d",
