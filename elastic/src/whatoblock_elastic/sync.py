@@ -7,11 +7,13 @@ file and asked for first on the next run, so a plan smaller than the traffic sti
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import sys
+import tempfile
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -172,7 +174,11 @@ def pending_file(state_dir, *job):
 
 
 def load_pending(path):
-    """The addresses an earlier run left unchecked, none when the file is missing or unreadable."""
+    """The addresses an earlier run left unchecked, none when the file is missing or unreadable.
+
+    A state that can be read but no longer written would name the same addresses on every run, so it
+    is not used either.
+    """
     try:
         with open(path, encoding="utf-8") as f:
             pending = json.load(f)
@@ -183,24 +189,47 @@ def load_pending(path):
         return []
     if not isinstance(pending, list):
         return []
+    if not os.access(os.path.dirname(path) or ".", os.W_OK):
+        log.warning("%s is not used, as its folder cannot be written", path)
+        return []
     return [address for address in pending if isinstance(address, str)]
 
 
-def save_pending(path, unchecked):
-    """Keep the addresses the API did not get to, in the order they were asked for."""
+def save_pending(path, unchecked, retry_later=0):
+    """Keep the addresses the API did not get to, in the order they were asked for.
+
+    The first `retry_later` of them go last, for a run in which no batch was answered: a batch that
+    always fails does not hold up the ones behind it. Without addresses left there is no file.
+    """
     pending = [address for address, reason in unchecked.items() if reason not in NOT_KEPT]
-    tmp = f"{path}.tmp"
+    pending = pending[retry_later:] + pending[:retry_later]
+    folder = os.path.dirname(path) or "."
+    tmp = None
     try:
-        os.makedirs(os.path.dirname(path) or ".", mode=0o700, exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(pending, f)
-        os.replace(tmp, path)
+        if pending:
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            # A name of its own, as two runs can overlap.
+            fd, tmp = tempfile.mkstemp(prefix="pending-", suffix=".tmp", dir=folder)
+            with open(fd, "w", encoding="utf-8") as f:
+                json.dump(pending, f)
+            os.replace(tmp, path)
+        else:
+            _remove(path)
     except OSError as e:
+        # An older state left in place would name the same addresses on every run.
+        for name in filter(None, (tmp, path)):
+            with contextlib.suppress(OSError):
+                _remove(name)
         log.warning(
             "could not write %s: %s. The next run does not know which addresses are left",
             path,
             e.strerror or type(e).__name__,
         )
+
+
+def _remove(path):
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+        os.remove(path)
 
 
 def is_current(answer, verdicts, now):
@@ -471,11 +500,12 @@ def main(argv=None):
         # Indicators written before this stay. The next run looks the addresses up again.
         log.error("Elasticsearch failed: %s", e)
         return 1
-    save_pending(state, unchecked)
+    answered = sum(counts[verdict] for verdict in VERDICTS)
+    save_pending(state, unchecked, 0 if answered else args.batch_size)
     log.info(
         "answered %d addresses: %d malicious, %d suspicious, %d known_service, %d not_seen, "
         "indicators written %d, removed %d, expired %d",
-        sum(counts[verdict] for verdict in VERDICTS),
+        answered,
         counts["malicious"],
         counts["suspicious"],
         counts["known_service"],

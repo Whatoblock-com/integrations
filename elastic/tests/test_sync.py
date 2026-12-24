@@ -528,5 +528,83 @@ def test_a_state_that_cannot_be_written_is_a_warning(small_plan, tmp_path, caplo
     blocked = tmp_path / "file"
     blocked.write_text("")
     options = ["--state-dir", str(blocked)]
+    # Nothing is left, so there is nothing to write.
     assert small_plan(events(*IPS[:2]), 10, *options) == (0, IPS[:2])
+    assert "could not write" not in caplog.text
+    assert small_plan(events(*IPS[:4]), 2, *options) == (2, IPS[:2])
     assert "could not write" in caplog.text
+
+
+def test_no_state_file_stays_when_nothing_is_left(small_plan, tmp_path):
+    options = ["--state-dir", str(tmp_path)]
+    small_plan(events(*IPS[:4]), 2, *options)
+    assert len(list(tmp_path.iterdir())) == 1
+    small_plan(events(*IPS[:4]), 10, *options)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_full_disk_leaves_no_old_state(monkeypatch, tmp_path, caplog):
+    path = str(tmp_path / "pending.json")
+    wsync.save_pending(path, {"a": "rate_limited"})
+
+    def full(value, f):
+        f.write("[")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(wsync.json, "dump", full)
+    wsync.save_pending(path, {"b": "rate_limited"})
+    assert list(tmp_path.iterdir()) == []
+    assert "No space left on device" in caplog.text
+
+
+def test_a_state_in_a_folder_that_cannot_be_written_is_not_used(monkeypatch, tmp_path, caplog):
+    path = str(tmp_path / "pending.json")
+    wsync.save_pending(path, {"a": "rate_limited"})
+    # os.access and not chmod, as root may write everywhere.
+    monkeypatch.setattr(wsync.os, "access", lambda name, mode: False)
+    assert wsync.load_pending(path) == []
+    assert "is not used" in caplog.text
+
+
+def test_a_batch_that_always_fails_does_not_hold_up_the_rest(monkeypatch, tmp_path):
+    class Poisoned:
+        def batches(self, addresses):
+            for i in range(0, len(addresses), 2):
+                if IPS[0] in addresses[i : i + 2]:
+                    yield Lookup(unchecked=dict.fromkeys(addresses[i:], "unavailable"))
+                    return
+                answered.extend(addresses[i : i + 2])
+                yield Lookup(answers={}, unchecked={})
+
+    answered = []
+    for name in ("ELASTICSEARCH_URL", "ELASTICSEARCH_API_KEY", "WHATOBLOCK_API_KEY"):
+        monkeypatch.setenv(name, "x")
+    monkeypatch.setattr(wsync, "Elasticsearch", lambda *args, **kwargs: events(*IPS))
+    monkeypatch.setattr(wsync, "Client", lambda *args, **kwargs: Poisoned())
+    options = ["--state-dir", str(tmp_path), "--batch-size", "2"]
+    assert wsync.main(options) == 2
+    assert answered == []
+    assert wsync.main(options) == 2
+    assert answered == IPS[2:]
+
+
+def test_two_runs_at_once_never_leave_half_a_state(tmp_path):
+    path = str(tmp_path / "pending.json")
+    torn = []
+
+    def write(n):
+        for _ in range(100):
+            wsync.save_pending(path, dict.fromkeys(IPS[:n], "rate_limited"))
+            with open(path, encoding="utf-8") as f:
+                try:
+                    json.load(f)
+                except ValueError:
+                    torn.append(n)
+
+    threads = [threading.Thread(target=write, args=(n,)) for n in (1, 2, 3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert torn == []
+    assert [p.name for p in tmp_path.iterdir()] == ["pending.json"]

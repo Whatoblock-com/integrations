@@ -168,8 +168,9 @@ The indicator document holds the ECS fields `event.kind: enrichment`, `event.cat
   them, lookups fall behind: take fewer events with `--events`, or use a larger
   [API plan](https://whatoblock.com/pricing#api-plans).
 - The account that runs the script needs to write to `--state-dir`. The script creates it when it can,
-  and only logs a warning when it cannot. Each `--index` with its `--events` and `--field`, or its
-  `--file`, keeps its own state there.
+  and only logs a warning when it cannot. The next run then starts with the most frequent addresses
+  again. Each `--index` with its `--events` and `--field`, or its `--file`, keeps its own state there,
+  and only while addresses are left.
 - The answers of each batch are written as soon as the batch is answered. When a later batch fails,
   the batches answered before it are kept and the run stops asking.
 - A batch whose answer is lost or cut short on the way is sent once more with the same
