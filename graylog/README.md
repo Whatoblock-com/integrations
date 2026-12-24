@@ -105,7 +105,9 @@ Stream under System, Pipelines.
   In our lab 26 messages with new addresses that arrived together got 4 answers and 22 `429 rate_limited`
   refusals, all marked `not_checked`. The same 26 addresses, one a second, were all answered. Connect the
   pipeline to a stream that carries only the messages worth a lookup, such as failed logins or firewall
-  denies, rather than to all messages.
+  denies, rather than to all messages. Your plan also limits the addresses per hour, see the
+  [API documentation](https://whatoblock.com/documentation/ip-lookup-api). Past it every new address is
+  marked `not_checked` until the hour has room again.
 - No retry. A refused or failed lookup is remembered for the Custom Error TTL, 5 minutes with the setting from
   Install, then the next message with that address asks again. The setting holds every failure, also a
   `429 rate_limited` refusal in a burst. The adapter does not read `Retry-After`.
@@ -136,7 +138,7 @@ Stream under System, Pipelines.
   - `code=401`: the `Authorization` header of the adapter is not `Bearer`, a space and your key, or the key
     was deleted. Graylog asks again for every new address: repeated refused keys can block the client
     address for a while.
-  - `code=429`: too many lookups at once, or the allowance is used up. See Limits and caveats.
+  - `code=429`: too many lookups at once, or the hourly limit or the allowance is used up. See Limits and caveats.
 - No `whatoblock_` fields at all: check that the pipeline is connected to the stream of the messages, that
   the messages have `source_ip`, and the Message Processors order.
 - Test a rule on a single message with the pipeline simulator under System, Pipelines. A simulation looks

@@ -196,7 +196,9 @@ decoders.
 - integratord runs one integration at a time and waits for it, up to 20 seconds per alert, see
   [When a lookup fails](#when-a-lookup-fails).
 - When the allowance is used up, the integration stops calling the API until it resets and sends a
-  "not checked" event (rule 101306) for each alert meanwhile.
+  "not checked" event (rule 101306) for each alert meanwhile. Your plan also limits the addresses per
+  hour, see the [API documentation](https://whatoblock.com/documentation/ip-lookup-api). Past it the same
+  happens with `rate_limited`, until the hour has room again.
 - Every alert of the chosen groups with a new public address costs a lookup. integratord sends them one
   at a time, a few a second at most, and the API answers about one a second: a burst of alerts from
   many addresses is looked up over the following minutes.

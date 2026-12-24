@@ -78,6 +78,9 @@ address that served its own payload is not offered again.
 - Allowance: every run on a public address counts as one lookup, also when the answer is `not_seen`. The included
   allowance is 25 to 100 lookups a day. Use the analyzer's rate limit (for example 50 per Day) so automatic runs
   from playbooks do not use the day up, and use an API plan for regular enrichment.
+- Hourly limit: your plan also limits the addresses per hour, see the
+  [API documentation](https://whatoblock.com/documentation/ip-lookup-api). Past it jobs fail with
+  `429 rate_limited` until the hour has room again. Run them again later.
 - Failures: a wrong key, a used up allowance (`quota_exhausted`), a rate limit, an unavailable API, a redirect or
   an answer that is not the expected JSON ends the job as a failure with the reason. A `rate_limited` answer, or a
   503 with `Retry-After`, is tried once more after `Retry-After` when that is 60 seconds or less. `quota_exhausted`

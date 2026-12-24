@@ -197,9 +197,13 @@ they are.
   `not_seen`. Enriching a whole event with 100 addresses can use a day of the included allowance (25 to 100 lookups
   a day). Use an API plan for regular enrichment, and leave the module out of automatic enrichment unless the plan
   covers it.
+- Hourly limit: your plan also limits the addresses per hour, see the
+  [API documentation](https://whatoblock.com/documentation/ip-lookup-api). When a large event passes it, lookups
+  fail with `429 rate_limited` until the hour has room again. Enrich the rest of the event later.
 - Failed lookups: a refused or failed lookup (wrong key, used up allowance, rate limit, service unavailable) returns
   an error and changes nothing on the attribute. MISP shows the error when you enrich by hand. The background jobs
-  skip a module error without a message, so part of an event can stay unenriched when the allowance runs out.
+  skip a module error without a message, so part of an event can stay unenriched when the allowance runs out or
+  the hourly limit is reached.
 - Retries: a `rate_limited` or `unavailable` answer, or a dropped connection, is tried once more, after
   `Retry-After` for an answer, only when that fits in the time MISP gives the module
   (`Plugin.Enrichment_whatoblock_execution_timeout` when set, otherwise `Plugin.Enrichment_timeout`, 10 seconds by
@@ -212,8 +216,9 @@ they are.
 - Redirects are not followed, so the API key is only ever sent to `api.whatoblock.com`. An answer larger than
   1 MiB is refused.
 - Refused key: after `401 unauthorized` the module sends no request with that key for 5 minutes, and after
-  `429 quota_exhausted` until the reset, at most 15 minutes. It answers with the earlier error instead. Repeated refused
-  keys can block the client address for a while, and the Enrich event job asks once per attribute.
+  `429 quota_exhausted`, or a `429 rate_limited` that asks to wait more than 60 seconds, for as long as the API
+  asks, at most 15 minutes. It answers with the earlier error instead. Repeated refused keys can block the client
+  address for a while, and the Enrich event job asks once per attribute.
   A new key is used at once. misp-modules keeps this in memory only, a restart clears it.
 - The API answers within 18 seconds even when it is busy. If `did not answer in time` shows up often, raise
   `Plugin.Enrichment_whatoblock_execution_timeout` to 20.
@@ -232,6 +237,7 @@ they are.
   run that check from the MISP host or container, and reload the settings page after enabling the service.
 - `whatoblock API 401 unauthorized`: the API key is wrong or was deleted. Copy it again from your profile.
 - `whatoblock API 429 quota_exhausted`: the allowance is used up. The message says when it resets.
+- `whatoblock API 429 rate_limited` for many addresses in a row: the hourly limit is reached, see above.
 - The text and link attributes arrive but the address has no new tags: check the MISP version (2.5.53 or later),
   that the user has the tagger permission, and that the `whatoblock` taxonomy (and with `taxonomy_tags` the other
   four) is enabled with all its tags.

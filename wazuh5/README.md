@@ -236,7 +236,9 @@ their findings go to the findings data stream of the event, next to the findings
 - Detectors run every minute or two and do not go back: events indexed while the `whatoblock` detector is
   disabled never get a finding.
 - When the allowance is used up, lookups stop until it resets and every new address is written as not
-  checked meanwhile.
+  checked meanwhile. Your plan also limits the addresses per hour, see the
+  [API documentation](https://whatoblock.com/documentation/ip-lookup-api). Addresses past it are written
+  as not checked with `rate_limited`.
 - List rules stay in the custom space when the `rules` timer stops. A later `rules` run removes those
   whose addresses are no longer listed, `uninstall` removes them all.
 

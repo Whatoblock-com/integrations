@@ -159,6 +159,9 @@ The indicator document holds the ECS fields `event.kind: enrichment`, `event.cat
   destination, which costs far more lookups.
 - Each run looks up every address of the last hour again, as the answers are meant to be reused for an
   hour at most. `--max-addresses` caps the cost of a busy hour.
+- Your plan also limits the addresses per hour, see the
+  [API documentation](https://whatoblock.com/documentation/ip-lookup-api). A batch that does not fit in what
+  is left of the hour is refused as a whole with `rate_limited`, and the run ends.
 - When the allowance or a limit ends a run early, or the API cannot be reached, the addresses not checked
   are kept in `--state-dir` and go first on the next run. A plan smaller than your traffic then gets
   through them over several runs. When new addresses keep coming faster than the plan answers
@@ -191,7 +194,7 @@ The log line names the reason for the addresses that were not checked:
 | Reason | Meaning |
 |---|---|
 | `quota_exhausted` | The lookup allowance is used up until its reset |
-| `rate_limited`, `unavailable` | The API was busy or limited the rate, also after one more try |
+| `rate_limited`, `unavailable` | The API was busy or limited the rate, also after one more try, or the hourly limit of your plan is reached |
 | `unauthorized`, `forbidden` | The key or the account was refused |
 | `invalid_ip` | A line of `--file` is not one address |
 | `redirect` | Something on the way answered with a redirect. It was not followed |

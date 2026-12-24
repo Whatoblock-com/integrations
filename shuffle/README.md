@@ -136,6 +136,8 @@ TheHive alert, a ticket or a chat message.
   a proxy that redirects. The `url` in the result of the `lookup` node shows where.
 - `not_checked` with status `429` and `quota_exhausted`: the allowance is used up. `message` says when it
   resets.
+- `not_checked` with status `429`, `rate_limited` and a `retry_after` of more than a few seconds: the hourly
+  limit of your plan is reached, see the [API documentation](https://whatoblock.com/documentation/ip-lookup-api).
 - The workflow shows "Trigger Webhook needs to be started": click the trigger and Start.
 - Nothing runs: open the workflow, Debug, and check the executions. A branch condition that was not met is
   shown as a skipped node with its reason. `check_address` shows why an address was not sent.

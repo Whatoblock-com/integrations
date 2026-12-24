@@ -83,7 +83,9 @@ The data model also gets:
   that address may be shared by every IntelOwl worker behind the same NAT.
 - Many addresses at once: IntelOwl runs one job per address, several at a time. The API lets a single lookup
   wait for its turn, and a short `rate_limited` answer is retried, but very large lists can still end some jobs
-  as rate limited. Run them again later.
+  as rate limited. Your plan also limits the addresses per hour, see the
+  [API documentation](https://whatoblock.com/documentation/ip-lookup-api). Past it jobs fail with
+  `429 rate_limited` until the hour has room again. Run them again later.
 - Input: IntelOwl refuses most private, loopback, link local, multicast, reserved and documentation addresses
   before a job starts. The analyzer sends only globally routable addresses: it refuses a value that is not a
   single address, a network, a zone id and every address the API would answer itself as not globally routable,

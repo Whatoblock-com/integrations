@@ -106,6 +106,8 @@ Details:
 - Each address looked up counts one lookup against your allowance, also when the answer is `not_seen`. The included
   allowance is 25 to 100 lookups a day, depending on your plan. Scans that check many addresses are better served by
   an [API plan](https://whatoblock.com/pricing#api-plans).
+- Your plan also limits the addresses per hour, see the [API documentation](https://whatoblock.com/documentation/ip-lookup-api).
+  A scan that reaches it gets 429 `rate_limited` with a long wait and stops looking up, see Errors.
 - A netblock costs one lookup per address it lists, and at least 1 per page. A /24 where we saw 3 addresses costs 3
   when they come on one page. A page that lists nothing but points to the next one still costs 1.
 - `maxlookups` caps what one scan uses. When the scan reaches it, the log says so once and further addresses are not

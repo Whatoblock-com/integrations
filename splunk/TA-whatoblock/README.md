@@ -168,6 +168,10 @@ Keep them visible with `fillnull`:
   sends, when that is 60 seconds or less. A server error without `Retry-After` is not retried. A
   dropped connection or an answer cut off on the way is retried once with the same
   `Idempotency-Key`, so it is not counted twice.
+- Your plan also limits the addresses per hour, see the
+  [API documentation](https://whatoblock.com/documentation/ip-lookup-api). A batch that does not fit
+  in what is left of the hour is refused as a whole with `429 rate_limited`. Run the search again
+  later, or over fewer addresses.
 - `429 quota_exhausted` is never waited out. After any failed request the command stops looking
   up for the rest of the search, and the remaining events get `wtb_status` and no verdict.
 - After `401 unauthorized` no search sends a request with that key for 5 minutes, and after
@@ -197,7 +201,7 @@ inspector when lookups stopped.
 | `failed 401 unauthorized` | The stored key is wrong. Store it again |
 | `failed 403 forbidden`, `failed 403 access_denied` | The account cannot use the API, or the search head address is blocked |
 | `failed 429 quota_exhausted` | Your allowance is used up. The warning names the reset time |
-| `failed 429 rate_limited`, `failed 503 unavailable` | Still busy after one retry. Run the search again |
+| `failed 429 rate_limited`, `failed 503 unavailable` | Still busy after one retry, or the hourly limit of your plan is reached. Run the search again later |
 | `failed 502 ...`, `failed 504 ...` | The API was not reachable behind its proxy. Run the search again later |
 | `failed 200 bad_response` | The answer was cut off, too large or not JSON |
 | `failed 3xx redirect` | Something on the way redirected the request. Not followed |
